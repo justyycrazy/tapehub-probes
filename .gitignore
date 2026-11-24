@@ -1,0 +1,23 @@
+# 本地配置与凭据（只经显式 --env-file 或进程环境加载，绝不入库）
+.env
+.env.*
+!.env.example
+*.pem
+
+# 运行产出：整目录 Git 忽略（时点证据，不入库）
+/results/
+
+# Python 构建与工具缓存
+/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+/dist/
+/build/
+
+# 编辑器与操作系统
+.DS_Store
+Thumbs.db
+*.log
