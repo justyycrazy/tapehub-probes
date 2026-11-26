@@ -52,6 +52,14 @@ def test_catalog_response_parses_provider_views() -> None:
     assert quotes[0].intervals == [] and quotes[0].adjustments == []
 
 
+def test_contract_status_is_optional_and_validated() -> None:
+    assert ProviderView.model_validate(DEMO_VIEW).contract_status is None
+    verified = ProviderView.model_validate({**DEMO_VIEW, "contract_status": "verified"})
+    assert verified.contract_status == "verified"
+    with pytest.raises(ValidationError):
+        ProviderView.model_validate({**DEMO_VIEW, "contract_status": "unknown"})
+
+
 def test_go_nil_slices_serialized_as_null_become_empty_lists() -> None:
     parsed = Capability.model_validate(
         {

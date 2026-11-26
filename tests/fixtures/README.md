@@ -10,6 +10,8 @@
 它**不是**任何部署的证据，也不会被真跑使用：真跑的目录永远来自目标 TapeHub
 的在线响应（`snapshot` 子命令或 `run --yes` 的在线抓取）。
 
-样例内容于 2026-11-24 按 sibling 仓库 `tapehub` `dev` 分支的公开 manifest 能力段
-整理（全部 `enabled=true`，`/health` 版本标记为 `sample-offline`）。sibling 的
-manifest 变更后本样例不会自动更新；目录形态变化时请对照 `docs/api.md` 重新整理。
+样例由 `tests/contract/test_manifest_fixture.py` 从 sibling 仓库 `tapehub` 的公开
+manifest 能力段规范化生成（全部 `enabled=true`，`/health` 版本标记为 `sample-offline`）。
+修改 manifest 后可执行 `uv run --no-sync python tests/contract/test_manifest_fixture.py --write`
+更新本文件；同一测试在 CI 中逐条比较 capabilities、default variant、history、fields 与
+exchanges，不允许只更新 case 数而漏掉目录本身。

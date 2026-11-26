@@ -8,8 +8,8 @@
   目录声明矩阵上全量展开，``intervals`` 可显式收敛 interval 维度控制预算；
 - 展开只做静态计算：不访问网络、不导入任何 SDK、不读取环境。
 
-目录粒度是市场级（capability 只声明 markets，不细分交易所），因此交易所限定
-目标 ``asset@MARKET-EXCHANGE`` 作为同一 capability 下的追加目标独立展开。
+目录以市场级能力为主，可用 exchanges 按市场收窄交易所；交易所限定目标
+``asset@MARKET-EXCHANGE`` 只展开实际覆盖该交易所的 capability。
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from tapehub_probes.schema import (
     ConnectionCaseSpec,
     HistoryDepthSpec,
     Instrument,
+    LatencySpec,
     LimitTruncationSpec,
     ProbeFile,
     RawCaseSpec,
@@ -114,6 +115,8 @@ class ChainCase:
     variants: tuple[str, ...] = ()
     request_limit: int | None = None
     expect_partial: bool | None = None
+    latency_data_type: str | None = None
+    repeat: int = 1
     expires: dt.date | None = None
     annotations: tuple[str, ...] = ()
     skip_reason: str | None = None
@@ -281,13 +284,20 @@ def _targets_for_market(
     return resolved
 
 
+def _supports_exchange(cap: Capability, target: ResolvedTarget) -> bool:
+    exchanges = cap.exchanges.get(target.market)
+    return exchanges is None or target.instrument.exchange in exchanges
+
+
 def _check_target_coverage(targets: dict[str, ResolvedTarget], view: ProviderView) -> None:
-    """孤儿 target 硬失败：目标的 (market, asset_type) 必须被目录至少一条能力覆盖。"""
+    """孤儿 target 硬失败：目标的市场、交易所和资产类型必须被至少一条能力覆盖。"""
     orphans = [
         target.key
         for target in targets.values()
         if not any(
-            target.ref.asset_type in cap.asset_types and target.market in cap.markets
+            target.ref.asset_type in cap.asset_types
+            and target.market in cap.markets
+            and _supports_exchange(cap, target)
             for cap in view.capabilities
         )
     ]
@@ -361,6 +371,8 @@ def _declared_cases(
         for asset_type in cap.asset_types:
             for market in cap.markets:
                 for target in _targets_for_market(targets, asset_type, market):
+                    if not _supports_exchange(cap, target):
+                        continue
                     common = _base(target, cap)
                     if cap.data_type == "quotes":
                         for variant in cap.variants:
@@ -431,16 +443,29 @@ _Group = tuple[ResolvedTarget, list[Capability]]
 
 
 def _analysis_groups(
-    probe: ProbeFile, targets: dict[str, ResolvedTarget], view: ProviderView, refs: list[TargetRef]
+    probe: ProbeFile,
+    targets: dict[str, ResolvedTarget],
+    view: ProviderView,
+    refs: list[TargetRef],
+    *,
+    data_type: str = "bars",
 ) -> list[_Group]:
-    """把分析探针的目标引用解析为 (目标, 覆盖它的 bars 能力) 列表。"""
+    """把分析探针的目标引用解析为 (目标, 覆盖它的指定类型能力) 列表。"""
     groups: list[_Group] = []
     for ref in refs:
         found = resolve_target(probe.targets, ref)
         if found is None:  # 已在 schema 校验，此处仅防御
             raise ConfigError(f"分析探针目标引用无法解析：{ref.key}")
         target = targets[found[0]]
-        groups.append((target, _bars_caps(view, target.ref.asset_type, target.market)))
+        caps = [
+            cap
+            for cap in view.capabilities
+            if cap.data_type == data_type
+            and target.ref.asset_type in cap.asset_types
+            and target.market in cap.markets
+            and _supports_exchange(cap, target)
+        ]
+        groups.append((target, caps))
     return groups
 
 
@@ -618,6 +643,61 @@ def _variant_consistency_cases(
             )
 
 
+def _latency_cases(config: LatencySpec, groups: list[_Group], out: list[ChainCase]) -> None:
+    """按目标与 variant 展开同参数的顺序重复调用。"""
+    for target, caps in groups:
+        matching = [
+            cap
+            for cap in caps
+            if config.data_type == "quotes"
+            or any(entry.code == config.interval for entry in cap.intervals)
+        ]
+        if not matching:
+            raise ConfigError(
+                f"latency 目标 {target.key!r} 没有声明 {config.data_type}"
+                + (f" / {config.interval}" if config.interval is not None else "")
+            )
+        variants = dict.fromkeys(variant for cap in matching for variant in cap.variants)
+        for variant in variants:
+            candidates = [cap for cap in matching if variant in cap.variants]
+            cap = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if config.adjust is None or config.adjust in candidate.adjustments
+                ),
+                candidates[0],
+            )
+            bars = config.data_type == "bars"
+            adjust = (config.adjust or _fallback_adjust(cap)) if bars else None
+            skip_reason = None
+            if config.adjust is not None and all(
+                config.adjust not in candidate.adjustments for candidate in candidates
+            ):
+                skip_reason = f"adjust {config.adjust!r} is not declared"
+            case_id = (
+                f"latency-{target.key}-{config.interval}-{adjust}-{variant}"
+                if bars
+                else f"latency-{target.key}-quotes-{variant}"
+            )
+            out.append(
+                ChainCase(
+                    case_id=case_id,
+                    kind=CaseKind.LATENCY,
+                    variant=variant,
+                    interval=config.interval if bars else None,
+                    adjust=adjust,
+                    latency_data_type=config.data_type,
+                    repeat=config.repeat,
+                    expected_calls=config.repeat,
+                    window_start=day_start(target.spec.window.start) if bars else None,
+                    window_end=day_end(target.spec.window.end) if bars else None,
+                    skip_reason=skip_reason,
+                    **_base(target, cap),
+                )
+            )
+
+
 def _apply_explicit_skips(probe: ProbeFile, cases: list[ChainCase]) -> None:
     """应用显式 skip 并校验命中：每条 skip 必须命中至少一条已展开的 case。"""
     chain = probe.chain
@@ -710,6 +790,15 @@ def build_plan(
                 config = chain.limit_truncation
                 groups = _analysis_groups(probe, targets, view, config.targets)
                 _limit_truncation_cases(chain.page_limit, config, groups, cases)
+            if chain.latency is not None:
+                config = chain.latency
+                groups = _analysis_groups(
+                    probe, targets, view, config.targets, data_type=config.data_type
+                )
+                if config.data_type == "bars":
+                    assert config.interval is not None
+                    _check_narrowing("latency", [config.interval], groups)
+                _latency_cases(config, groups, cases)
             _apply_explicit_skips(probe, cases)
             _apply_target_expiry(cases, targets, today, warnings)
             if not view.enabled:

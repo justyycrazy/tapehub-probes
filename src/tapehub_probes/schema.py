@@ -120,25 +120,153 @@ CASE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]*$")
 # chain case id：目标键可带 ``@MARKET-EXCHANGE`` 限定段，因此允许 ``@``
 CHAIN_CASE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._@-]*$")
 
-MARKET_EXCHANGES: dict[str, frozenset[str]] = {
-    "CN": frozenset({"SSE", "SZSE", "BSE", "SHFE", "DCE", "CZCE", "INE", "GFEX", "CFFEX", "CSI"}),
-    "HK": frozenset({"HKEX"}),
-    "US": frozenset({"NYSE", "NASDAQ", "CBOE", "AMEX", "OTC", "IEX"}),
-    "GLOBAL": frozenset({"OTC", "CRYPTO"}),
+STANDARD_INSTRUMENTS: dict[tuple[str, str], frozenset[str]] = {
+    ("CN", "SSE"): frozenset({"stock", "index", "etf", "etf-option"}),
+    ("CN", "SZSE"): frozenset({"stock", "index", "etf", "etf-option"}),
+    ("CN", "BSE"): frozenset({"stock", "index"}),
+    ("CN", "SHFE"): frozenset({"contract", "continuous", "weighted-index", "commodity-option"}),
+    ("CN", "INE"): frozenset({"contract", "continuous", "weighted-index", "commodity-option"}),
+    ("CN", "DCE"): frozenset({"contract", "continuous", "weighted-index", "commodity-option"}),
+    ("CN", "CZCE"): frozenset({"contract", "continuous", "weighted-index", "commodity-option"}),
+    ("CN", "GFEX"): frozenset({"contract", "continuous", "weighted-index", "commodity-option"}),
+    ("CN", "CFFEX"): frozenset({"contract", "continuous", "weighted-index", "index-option"}),
+    ("HK", "HKEX"): frozenset({"stock", "etf"}),
+    ("US", "NASDAQ"): frozenset({"stock", "etf"}),
+    ("US", "NYSE"): frozenset({"stock", "etf"}),
+    ("US", "CBOE"): frozenset({"stock", "etf"}),
+    ("GLOBAL", "OTC"): frozenset({"forex"}),
+    ("GLOBAL", "CRYPTO"): frozenset({"crypto"}),
 }
+MARKET_EXCHANGES: dict[str, frozenset[str]] = {}
+for _market, _exchange in STANDARD_INSTRUMENTS:
+    MARKET_EXCHANGES[_market] = MARKET_EXCHANGES.get(_market, frozenset()) | {_exchange}
 OPTION_EXCHANGES: dict[str, frozenset[str]] = {
-    "commodity-option": frozenset({"SHFE", "INE", "DCE", "CZCE", "GFEX"}),
-    "index-option": frozenset({"CFFEX"}),
-    "etf-option": frozenset({"SSE", "SZSE"}),
+    asset: frozenset(
+        exchange
+        for market, exchange in STANDARD_INSTRUMENTS
+        if market == "CN" and asset in STANDARD_INSTRUMENTS[(market, exchange)]
+    )
+    for asset in ("commodity-option", "index-option", "etf-option")
 }
+_CN_SECURITY_RULES = (
+    ("000", (("SZSE", "stock"), ("SSE", "index"))),
+    ("001", (("SZSE", "stock"),)),
+    ("002", (("SZSE", "stock"),)),
+    ("003", (("SZSE", "stock"),)),
+    ("159", (("SZSE", "etf"),)),
+    ("399", (("SZSE", "index"),)),
+    ("899", (("BSE", "index"),)),
+    ("92", (("BSE", "stock"),)),
+    ("3", (("SZSE", "stock"),)),
+    ("4", (("BSE", "stock"),)),
+    ("5", (("SSE", "etf"),)),
+    ("6", (("SSE", "stock"),)),
+    ("8", (("BSE", "stock"),)),
+)
+CN_FUTURES_PRODUCTS = {
+    "AD": "SHFE",
+    "AG": "SHFE",
+    "AL": "SHFE",
+    "AO": "SHFE",
+    "AU": "SHFE",
+    "BR": "SHFE",
+    "BU": "SHFE",
+    "CU": "SHFE",
+    "FU": "SHFE",
+    "HC": "SHFE",
+    "NI": "SHFE",
+    "OP": "SHFE",
+    "PB": "SHFE",
+    "RB": "SHFE",
+    "RU": "SHFE",
+    "SN": "SHFE",
+    "SP": "SHFE",
+    "SS": "SHFE",
+    "WR": "SHFE",
+    "ZN": "SHFE",
+    "BC": "INE",
+    "EC": "INE",
+    "LU": "INE",
+    "NR": "INE",
+    "SC": "INE",
+    "A": "DCE",
+    "B": "DCE",
+    "BB": "DCE",
+    "BZ": "DCE",
+    "C": "DCE",
+    "CS": "DCE",
+    "EB": "DCE",
+    "EG": "DCE",
+    "FB": "DCE",
+    "I": "DCE",
+    "J": "DCE",
+    "JD": "DCE",
+    "JM": "DCE",
+    "L": "DCE",
+    "LG": "DCE",
+    "LH": "DCE",
+    "M": "DCE",
+    "P": "DCE",
+    "PG": "DCE",
+    "PP": "DCE",
+    "RR": "DCE",
+    "V": "DCE",
+    "Y": "DCE",
+    "AP": "CZCE",
+    "CF": "CZCE",
+    "CJ": "CZCE",
+    "CY": "CZCE",
+    "FG": "CZCE",
+    "JR": "CZCE",
+    "LR": "CZCE",
+    "MA": "CZCE",
+    "OI": "CZCE",
+    "PF": "CZCE",
+    "PK": "CZCE",
+    "PL": "CZCE",
+    "PM": "CZCE",
+    "PR": "CZCE",
+    "PX": "CZCE",
+    "RI": "CZCE",
+    "RM": "CZCE",
+    "RS": "CZCE",
+    "SA": "CZCE",
+    "SF": "CZCE",
+    "SH": "CZCE",
+    "SM": "CZCE",
+    "SO": "CZCE",
+    "SR": "CZCE",
+    "TA": "CZCE",
+    "UR": "CZCE",
+    "WH": "CZCE",
+    "ZC": "CZCE",
+    "LC": "GFEX",
+    "LI": "GFEX",
+    "PD": "GFEX",
+    "PS": "GFEX",
+    "PT": "GFEX",
+    "SI": "GFEX",
+    "IC": "CFFEX",
+    "IF": "CFFEX",
+    "IH": "CFFEX",
+    "IM": "CFFEX",
+    "T": "CFFEX",
+    "TF": "CFFEX",
+    "TL": "CFFEX",
+    "TS": "CFFEX",
+}
+_CN_OPTION_PRODUCTS = {"IO": "CFFEX", "MO": "CFFEX", "HO": "CFFEX"}
 _FOREX_CURRENCIES = frozenset(
     {"CNY", "HKD", "USD", "EUR", "GBP", "AUD", "NZD", "JPY", "CAD", "CHF"}
 )
 _INSTRUMENT_RE = re.compile(
     r"^([A-Za-z][A-Za-z0-9]{0,7})-([A-Za-z][A-Za-z0-9]{0,15})-([A-Za-z0-9/][A-Za-z0-9/._-]{0,31})$"
 )
-_OPTION_SYMBOL_RE = re.compile(r"^[A-Z]+[0-9]{4}[CP][0-9]+(?:\.[0-9]+)?$")
-_CZCE_CONTRACT_RE = re.compile(r"^[A-Z]{1,2}[0-9]{4}$")
+_CN_SECURITY_RE = re.compile(r"^[0-9]{6}$")
+_CN_CONTRACT_RE = re.compile(r"^(?P<product>[A-Z]{1,2})[0-9]{2}(?P<month>0[1-9]|1[0-2])$")
+_CN_CONTINUOUS_RE = re.compile(r"^[A-Z]{1,2}$")
+_OPTION_SYMBOL_RE = re.compile(r"^(?P<product>[A-Z]{1,2})[0-9]{4}[CP][0-9]+(?:\.[0-9]+)?$")
+_CN_ETF_OPTION_RES = {"SSE": re.compile(r"^1[0-9]{7}$"), "SZSE": re.compile(r"^9[0-9]{7}$")}
 _CRYPTO_PAIR_RE = re.compile(r"^[A-Z0-9]+USD$")
 
 
@@ -153,7 +281,7 @@ class CaseVerdict(StrEnum):
 
 
 class CaseKind(StrEnum):
-    """探针类型：前七种走公共链路（chain），后两种是本地 SDK 实验。"""
+    """探针类型：前八种走公共链路（chain），后两种是本地 SDK 实验。"""
 
     AVAILABILITY = "availability"
     QUOTE = "quote_availability"
@@ -162,6 +290,7 @@ class CaseKind(StrEnum):
     HISTORY_DEPTH = "history_depth"
     LIMIT_TRUNCATION = "limit_truncation"
     VARIANT_CONSISTENCY = "variant_consistency"
+    LATENCY = "latency"
     RAW = "raw"
     CONNECTION = "connection"
 
@@ -189,7 +318,7 @@ class Instrument:
 
 
 def parse_instrument(value: str, asset_type: str | None = None) -> Instrument:
-    """按 api.md「请求规范」校验标准代码与（可选）资产类型专属约束。"""
+    """按公共标准码组合及各资产专属约束校验并统一大写。"""
     match = _INSTRUMENT_RE.fullmatch(value)
     if match is None:
         raise InstrumentError(
@@ -203,31 +332,73 @@ def parse_instrument(value: str, asset_type: str | None = None) -> Instrument:
         )
     if asset_type is None:
         return instrument
-    allowed = OPTION_EXCHANGES.get(asset_type)
-    if allowed is not None and instrument.exchange not in allowed:
+    if asset_type not in STANDARD_INSTRUMENTS.get(
+        (instrument.market, instrument.exchange), frozenset()
+    ):
         raise InstrumentError(
             f"invalid instrument {value!r}: asset type {asset_type} does not apply to "
-            f"exchange {instrument.exchange}"
+            f"{instrument.market}-{instrument.exchange}"
         )
-    symbol = instrument.symbol
-    if asset_type in ("commodity-option", "index-option") and not _OPTION_SYMBOL_RE.fullmatch(
-        symbol
-    ):
+    if asset_type in ("forex", "crypto"):
+        _validate_pair(asset_type, value, instrument.symbol)
+    elif asset_type in ("contract", "continuous", "weighted-index"):
+        _validate_cn_future(instrument, asset_type)
+    elif asset_type == "etf-option":
+        pattern = _CN_ETF_OPTION_RES[instrument.exchange]
+        if not pattern.fullmatch(instrument.symbol):
+            raise InstrumentError(f"invalid instrument {value!r}: invalid ETF option symbol")
+    elif asset_type in ("commodity-option", "index-option"):
+        _validate_cn_option(instrument, value)
+    elif instrument.market == "CN" and asset_type in ("stock", "index", "etf"):
+        _validate_cn_security(instrument, asset_type, value)
+    return instrument
+
+
+def _validate_cn_security(instrument: Instrument, asset_type: str, value: str) -> None:
+    if not _CN_SECURITY_RE.fullmatch(instrument.symbol):
+        raise InstrumentError(f"invalid instrument {value!r}: CN security must have six digits")
+    for prefix, candidates in _CN_SECURITY_RULES:
+        if instrument.symbol.startswith(prefix):
+            if (instrument.exchange, asset_type) in candidates:
+                return
+            raise InstrumentError(
+                f"invalid instrument {value!r}: symbol does not match "
+                f"{instrument.exchange}/{asset_type}"
+            )
+    raise InstrumentError(f"invalid instrument {value!r}: unknown CN security prefix")
+
+
+def _validate_cn_future(instrument: Instrument, asset_type: str) -> None:
+    if instrument.market != "CN":
+        raise InstrumentError("CN futures must use the CN market")
+    if asset_type == "contract":
+        matched = _CN_CONTRACT_RE.fullmatch(instrument.symbol)
+    else:
+        matched = _CN_CONTINUOUS_RE.fullmatch(instrument.symbol)
+    if matched is None:
+        raise InstrumentError(f"invalid CN future symbol {instrument.symbol!r}")
+    product = matched.group("product") if asset_type == "contract" else instrument.symbol
+    exchange = CN_FUTURES_PRODUCTS.get(product)
+    if exchange is None or exchange != instrument.exchange:
+        raise InstrumentError(
+            f"invalid CN future product/exchange: {instrument.symbol!r}/{instrument.exchange}"
+        )
+
+
+def _validate_cn_option(instrument: Instrument, value: str) -> None:
+    matched = _OPTION_SYMBOL_RE.fullmatch(instrument.symbol)
+    if matched is None:
         raise InstrumentError(
             f"invalid instrument {value!r}: option symbol must match "
             f"{{PRODUCT}}{{YYMM}}{{C|P}}{{STRIKE}}"
         )
-    if (
-        asset_type == "contract"
-        and instrument.exchange == "CZCE"
-        and not _CZCE_CONTRACT_RE.fullmatch(symbol)
-    ):
+    product = matched.group("product")
+    exchange = _CN_OPTION_PRODUCTS.get(product) or CN_FUTURES_PRODUCTS.get(product)
+    if exchange != instrument.exchange:
         raise InstrumentError(
-            f"invalid instrument {value!r}: CZCE contract symbol must match {{PRODUCT}}{{YYMM}}"
+            f"invalid instrument {value!r}: option product {product} does not belong to "
+            f"{instrument.exchange}"
         )
-    if asset_type in ("forex", "crypto"):
-        _validate_pair(asset_type, value, symbol)
-    return instrument
 
 
 def _validate_pair(asset_type: str, value: str, symbol: str) -> None:
@@ -581,6 +752,24 @@ class LimitTruncationSpec(_Strict):
     expect_partial: bool | None = None
 
 
+class LatencySpec(_Strict):
+    """同一公共请求的限速重复调用与耗时观测。"""
+
+    targets: list[TargetRef] = Field(min_length=1)
+    data_type: DataType = "bars"
+    interval: IntervalCode | None = None
+    adjust: Adjust | None = None
+    repeat: int = Field(default=10, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def _dimensions_match_data_type(self) -> LatencySpec:
+        if self.data_type == "bars" and self.interval is None:
+            raise ValueError("bars latency probe requires interval")
+        if self.data_type == "quotes" and (self.interval is not None or self.adjust is not None):
+            raise ValueError("quotes latency probe does not accept interval or adjust")
+        return self
+
+
 class StreamSpec(_Strict):
     """SSE 探针的分阶段期限：不套用普通 REST 总超时。"""
 
@@ -600,6 +789,7 @@ class ChainSpec(_Strict):
     history_depth: HistoryDepthSpec | None = None
     limit_truncation: LimitTruncationSpec | None = None
     variant_consistency: VariantConsistencySpec | None = None
+    latency: LatencySpec | None = None
 
 
 def _validate_attr_path(value: str, label: str) -> str:
@@ -875,6 +1065,7 @@ class ProbeFile(_Strict):
                 "variant_consistency",
                 chain.variant_consistency.targets if chain.variant_consistency else [],
             ),
+            ("latency", chain.latency.targets if chain.latency else []),
         )
         unresolved: list[str] = []
         for name, refs in configs:

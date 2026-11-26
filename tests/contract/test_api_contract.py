@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import os
 import re
 import typing
 from collections.abc import Callable
@@ -146,6 +147,8 @@ INTERVAL_EXAMPLES = ["PT1S", "PT1M", "PT1H", "P1D", "P1W", "P1M"]
 @pytest.fixture(scope="module")
 def doc() -> str:
     if not DOC.is_file():
+        if os.getenv("TAPEHUB_REQUIRE_SIBLING_CONTRACT") == "1":
+            pytest.fail(f"缺少公共 API 契约文档：{DOC}")
         pytest.skip("未找到 ../tapehub/docs/api.md：契约漂移检测只在并列检出中运行")
     return DOC.read_text(encoding="utf-8")
 
@@ -577,7 +580,7 @@ def test_asset_type_vocabulary_matches_contract_doc(doc: str) -> None:
 
 
 def test_market_exchange_vocabulary_matches_contract_doc(doc: str) -> None:
-    listed = phrase(doc, r"^(market/exchange 必须属于规范词汇：.+?)。")
+    listed = phrase(doc, r"^(公共接口可用的 market/exchange 以 `standard_instruments` 为准：.+?)。")
     found = as_sets(re.findall(r"([A-Z]+)（([A-Z/]+)）", listed))
     assert found == {market: set(names) for market, names in MARKET_EXCHANGES.items()}
 
@@ -627,6 +630,7 @@ def test_provider_view_exposes_the_documented_fields() -> None:
         "provider",
         "enabled",
         "runtime_status",
+        "contract_status",
         "default_variant",
         "capabilities",
     }

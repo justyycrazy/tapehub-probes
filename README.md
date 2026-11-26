@@ -128,8 +128,10 @@ uv run pytest
 TapeHub；唯一放行的是 asyncio 创建事件循环自管道时的内部 socketpair。
 
 `tests/contract/test_api_contract.py` 在检测到 `../tapehub/docs/api.md` 时会直接解析
-该文档（只读），把词表、错误码表、SSE 帧表与示例 JSON 对照框架常量；文档不在检出中时
-这部分跳过。
+该文档（只读），把词表、错误码表、SSE 帧表与示例 JSON 对照框架常量；
+`test_instrument_rules.py` 和 `test_manifest_fixture.py` 分别从 Go 标的规则与 manifest
+派生语义样例并校验离线目录。CI 并列检出 TapeHub 且设置
+`TAPEHUB_REQUIRE_SIBLING_CONTRACT=1`，sibling 缺失会失败；其他本机环境下这部分可明确跳过。
 
 ## 文档
 

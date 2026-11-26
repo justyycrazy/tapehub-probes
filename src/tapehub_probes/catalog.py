@@ -82,10 +82,11 @@ class IntervalEntry(_Strict):
 
 
 class Capability(_Strict):
-    """一条能力声明：市场级粒度（不细分交易所），维度为笛卡尔积语义。"""
+    """一条能力声明；可按市场对公共交易所集合作进一步收窄。"""
 
     data_type: Literal["bars", "quotes"]
     markets: _StrList = Field(default_factory=list)
+    exchanges: dict[str, _StrList] = Field(default_factory=dict)
     asset_types: _AssetList = Field(min_length=1)
     delivery: _DeliveryList = Field(default_factory=list)
     variants: list[str] = Field(min_length=1)
@@ -108,12 +109,25 @@ class Capability(_Strict):
                 raise ValueError(f"invalid variant {variant!r} in capability declaration")
         return value
 
+    @field_validator("exchanges")
+    @classmethod
+    def _exchange_scope(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        for market, exchanges in value.items():
+            if not market.strip():
+                raise ValueError("exchanges contains a blank market")
+            if not exchanges:
+                raise ValueError(f"exchanges.{market} must not be empty")
+            _unique_non_blank(exchanges, f"exchanges.{market}")
+        return value
+
     @model_validator(mode="after")
     def _shape(self) -> Capability:
         # quotes 的周期/复权维度必须为空（operation match 显式声明 null）；
         # 若目录仍携带，加载器会给出告警，这里不因此拒绝整份目录
         if self.data_type == "bars" and not (self.markets and self.intervals and self.adjustments):
             raise ValueError("bars capability must declare markets, intervals and adjustments")
+        if not set(self.exchanges) <= set(self.markets):
+            raise ValueError("exchanges references a market outside markets")
         return self
 
 
@@ -123,6 +137,7 @@ class ProviderView(_Strict):
     provider: str
     enabled: bool
     runtime_status: str = "unknown"
+    contract_status: Literal["verified", "unverified", "mismatch"] | None = None
     default_variant: dict[str, str] = Field(default_factory=dict)
     capabilities: list[Capability] = Field(min_length=1)
 

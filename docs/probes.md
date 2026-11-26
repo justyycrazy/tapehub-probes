@@ -52,7 +52,7 @@ SDK / HTTP 做可重复的数据探针，并把每一次运行留成可复查的
 | 方式 | 黑盒：只发公共请求、只看公共响应 | 按用例文件的声明反射调用 SDK |
 | 展开依据 | 目标的能力目录（`/v1/capabilities`） | 用例文件里逐条写明的 case |
 | 凭据 | 属于目标 TapeHub / adapter；探针本机**不需要任何 Provider 凭据** | 探针本机的 SDK 与凭据（`TAPEHUB_PROBES_*`） |
-| 类型 | `availability` `quote_availability` `stream_availability` `adjust_diff` `history_depth` `limit_truncation` `variant_consistency` | `raw` `connection` |
+| 类型 | `availability` `quote_availability` `stream_availability` `adjust_diff` `history_depth` `limit_truncation` `variant_consistency` `latency` | `raw` `connection` |
 
 两条路径互不决定对方的可运行性：目标目录把 Provider 标为 `enabled=false` 时，chain
 case 整体跳过并写明原因，raw / connection 照常运行；反之，本地缺少 SDK 或凭据时只有
@@ -155,15 +155,19 @@ GET /v1/capabilities              # 完整目录；必须成功
 ```
 
 快照只含目录与 `/health` 的版本信息，不含任何凭据。目录与快照都按严格模型校验
-（未知字段即错误）；Go 的 `null` 切片按空列表处理。
+（未知字段即错误）；Go 的 `null` 切片按空列表处理。远程 Provider 可选的
+`contract_status`（`verified/unverified/mismatch`）属于部署态，不影响 manifest 能力展开；
+旧目录没有该字段时按未声明处理。
 
 ### 5.3 目录粒度
 
-目录按**市场级**声明能力（不细分交易所）。因此：
+目录按**市场级**声明能力，并可用 `exchanges: {MARKET: [...]}` 收窄交易所。未声明
+`exchanges` 时继承公共命名空间。因此：
 
 - 裸键目标 `stock` 覆盖其标的市场下该资产的全部声明；
 - `stock@CN-BSE` 这类交易所限定目标，是同一能力下的**追加目标**，用于逐所复验公共链路；
-- 每个目标的 `(market, asset_type)` 必须被目录至少一条能力覆盖，否则是配置错误。
+- 目标的 `(market, exchange, asset_type)` 必须被目录至少一条能力覆盖，否则是配置错误；
+- 不受支持的交易所组合在展开前过滤，不再通过手工 skip 复制 Provider 的映射白名单。
 
 ---
 
@@ -226,6 +230,7 @@ YAML 中的重复键在加载期直接报错。
 | `history_depth` | `HistoryDepthSpec` | 无 | 历史深度探针 |
 | `limit_truncation` | `LimitTruncationSpec` | 无 | 公共链路截断观察 |
 | `variant_consistency` | `VariantConsistencySpec` | 无 | 跨 variant 一致性探针 |
+| `latency` | `LatencySpec` | 无 | 同一公共请求的限速重复调用与耗时统计 |
 
 `stream`：`first_status_timeout_s`（默认 30）与 `first_quote_timeout_s`（默认 90），各自
 (0, 900]。SSE 是长连接，**不套用** `pacing.timeout_s` 这个 REST 总超时。
@@ -270,6 +275,19 @@ YAML 中的重复键在加载期直接报错。
 | `fields` | list[BarField] | `[close]` | 参与对比的字段，1..6 个 |
 | `intervals` | list[IntervalCode] | `[]` | 显式收敛 interval 维度 |
 | `tolerance` | float | 0.0 | 绝对容差；差异幅度始终如实记录 |
+
+`latency`：
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `targets` | list[TargetRef] | 必需 | 对哪些目标测量；按目标 × variant 展开 |
+| `data_type` | `bars` / `quotes` | `bars` | 重复调用哪一种公共 REST 接口 |
+| `interval` | IntervalCode | 无 | bars 必填且必须已声明；quotes 不得设置 |
+| `adjust` | Adjust | 无 | bars 缺省取该能力的声明回退值；quotes 不得设置 |
+| `repeat` | int | 10 | 同一参数顺序重复调用次数，1..100；逐次领取文件预算并受 `call_interval_s` 限速 |
+
+单次耗时从限速等待结束后开始，到公共响应读取与契约校验完成为止，不包含 `call_interval_s` 等待。
+统计每次成功调用的 `timings_ms` 及平均、最小、中位数、最大耗时；这是时点延迟观测，不是并发压测或吞吐量测试。
 
 `interval` 必须是公共契约接受的单分量 ISO 8601 Duration：`P{n}D`、`P{n}W`、`P{n}M`、
 `PT{n}S`、`PT{n}M`、`PT{n}H`。不支持年、组合周期与超过月线的声明（`P1Y`、`P1M2D`、
@@ -404,6 +422,12 @@ chain:
     targets: [stock]
     interval: P1D
     max_range: P9Y
+  latency:
+    targets: [stock]
+    data_type: bars
+    interval: P1D
+    adjust: none
+    repeat: 3
 
 raw:
   - id: demo-raw-invalid-code
@@ -450,6 +474,7 @@ notes: 结论回填由人工确认后单独提交，探针不自动修改任何 
 | `history_depth` | 目标 × interval × variant | `history-depth-{目标键}-{interval}-{variant}` | ≤ `max_calls`（子预算） |
 | `limit_truncation` | 目标 × interval × variant | `limit-{目标键}-{interval}-{variant}` | 1 |
 | `variant_consistency` | 目标 × interval × adjust（跨全部能力块聚合 variant） | `variant-consistency-{目标键}-{interval}-{adjust}` | variant 数 |
+| `latency` | 目标 × variant（bars 另含单一 interval / adjust） | bars：`latency-{目标键}-{interval}-{adjust}-{variant}`；quotes：`latency-{目标键}-quotes-{variant}` | `repeat` |
 
 - 声明矩阵里的每个维度值都来自目录；分析探针的 `intervals` 非空时**显式收敛** interval
   维度以控制预算（variant 维度永不收敛）。
@@ -538,6 +563,14 @@ notes: 结论回填由人工确认后单独提交，探针不自动修改任何 
 
 **`history_depth`**：恒为 `observe`（API 调用失败除外，判 `failed`；文件预算耗尽判 `skipped`）。
 见 [9](#9-历史深度纪律)。
+
+**`latency`**
+
+| 结果 | 条件 |
+| --- | --- |
+| `observe` | 按限速完成全部 `repeat` 次调用；记录逐次成功耗时与平均 / 最小 / 中位数 / 最大值，不设性能阈值 |
+| `failed` | 任一公共 API 调用失败；停止后续重复，保留此前成功调用的统计 |
+| `skipped` | 目标被显式跳过、到期、Provider 不可用、声明维度不符或文件预算耗尽；预算中断时保留部分观测 |
 
 **`raw`**
 
@@ -913,7 +946,7 @@ uv run pytest
 | `tickflow` | 81 | 11 | – | 14 | 9 | – | – | raw 1 | 338 / 360 | 6.5 s |
 | `tushare` | 55 | – | – | 18 | 8 | 1 | – | raw 1 | 254 / 300 | 1.5 s |
 | `twelvedata` | 120 | 2 | 2 | 6 | 8 | 2 | – | raw 2 | 272 / 320 | 10 s |
-| `akshare` | 108 | – | – | 12 | 13 | – | 4 | raw 1 | 428 / 480 | 5 s |
+| `akshare` | 103 | – | – | 12 | 12 | – | 4 | raw 1 | 428 / 480 | 5 s |
 | `baostock` | 90 | – | – | 6 | 6 | – | – | raw 3 | 258 / 260 | 2 s |
 | `tqsdk` | 176 | 32 | 32 | 36 | 30 | 1 | – | connection 2 | 771 / 800 | 3 s |
 
@@ -921,8 +954,8 @@ uv run pytest
 - **需要本地凭据的用例**：`tushare`、`alphafeed`、`tickflow`、`twelvedata` 各一条 raw，
   `tqsdk` 两条 connection。变量名见 `.env.example`。`ths`、`futunn`、`tiingo` 的 raw 用例使用
   字面量假 Key 采集错误指纹，不需要真实凭据。
-- **已知的带原因跳过**：`akshare` 有 6 条显式 skip（北交所目标在腾讯 / 新浪数据源下）；
-  `tqsdk` 有 18 条 `adjust_diff` 因分钟族未声明复权而跳过。
+- **已知的带原因跳过**：`tqsdk` 有 18 条 `adjust_diff` 因分钟族未声明复权而跳过；
+  AkShare 北交所的窄 variant 组合改由目录 `exchanges` 在展开前过滤，不再生成无效 case。
 - **临期目标**：`etf-option` 类目标的到期边界为 2026-12-23，部分 `index-option` /
   `commodity-option` 为 2026-12-31，`contract@CN-CZCE` 为 2027-01-31。到期后相关 case 自动
   跳过；请按轮换流程更新用例。

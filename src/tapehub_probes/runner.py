@@ -17,6 +17,7 @@ import asyncio
 import datetime as dt
 import itertools
 import logging
+import statistics
 import time
 from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
@@ -1002,6 +1003,109 @@ async def _run_variant_consistency(ctx: RunContext, case: ChainCase) -> CaseResu
     return _update(base, CaseVerdict.CONFIRMED, "全部声明 variant 对同一查询返回一致序列")
 
 
+def _latency_observation(
+    ctx: RunContext,
+    case: ChainCase,
+    timings: list[float],
+    *,
+    attempted: int,
+    complete: bool,
+) -> dict[str, Any]:
+    stats: dict[str, Any] = {
+        "mean_ms": None,
+        "min_ms": None,
+        "median_ms": None,
+        "max_ms": None,
+    }
+    if timings:
+        stats = {
+            "mean_ms": round(statistics.fmean(timings), 3),
+            "min_ms": min(timings),
+            "median_ms": round(statistics.median(timings), 3),
+            "max_ms": max(timings),
+        }
+    return {
+        "annotations": list(case.annotations),
+        "data_type": case.latency_data_type,
+        "requested_calls": case.repeat,
+        "attempted_calls": attempted,
+        "successful_calls": len(timings),
+        "complete": complete,
+        "call_interval_s": ctx.probe.pacing.call_interval_s,
+        "timings_ms": timings,
+        "stats": stats,
+        "timing_scope": "公共 API 调用与响应契约校验，不含 call_interval_s 限速等待",
+    }
+
+
+async def _run_latency(ctx: RunContext, case: ChainCase) -> CaseResult:
+    """对同一公共请求顺序执行 N 次；限速等待不计入单次调用耗时。"""
+    started = time.perf_counter()
+    timings: list[float] = []
+    for index in range(case.repeat):
+        if not await ctx.take_public():
+            observation = _latency_observation(
+                ctx, case, timings, attempted=index, complete=False
+            )
+            return _budget(
+                _base_result(case, index).model_copy(
+                    update={"duration_ms": _ms(started), "observation": observation}
+                )
+            )
+        call_started = time.perf_counter()
+        try:
+            if case.latency_data_type == "bars":
+                assert case.window_start is not None and case.window_end is not None
+                await _timed(
+                    ctx,
+                    ctx.client.bars(
+                        _bars_request(ctx, case, case.window_start, case.window_end)
+                    ),
+                )
+            else:
+                await _timed(
+                    ctx,
+                    ctx.client.quotes(
+                        QuoteRequest(
+                            provider=ctx.plan.provider,
+                            asset_type=case.asset_type,
+                            instrument=case.instrument,
+                            variant=case.variant,
+                        )
+                    ),
+                )
+        except CallError as exc:
+            error = exc.observation()
+            _log_step(case.kind.value, case.case_id, _error_detail(error))
+            observation = _latency_observation(
+                ctx, case, timings, attempted=index + 1, complete=False
+            )
+            return _failed(
+                _base_result(case, index + 1).model_copy(
+                    update={"duration_ms": _ms(started), "observation": observation}
+                ),
+                f"第 {index + 1} 次公共 API 调用失败：{error['error_code']}",
+                error,
+            )
+        elapsed = _ms(call_started)
+        timings.append(elapsed)
+        _log_step(case.kind.value, case.case_id, f"request#{index + 1} → {elapsed:.1f} ms")
+
+    observation = _latency_observation(
+        ctx, case, timings, attempted=case.repeat, complete=True
+    )
+    stats = observation["stats"]
+    return _update(
+        _base_result(case, case.repeat).model_copy(
+            update={"duration_ms": _ms(started), "observation": observation}
+        ),
+        CaseVerdict.OBSERVE,
+        f"完成 {case.repeat} 次 {case.latency_data_type} 调用："
+        f"平均 {stats['mean_ms']:.3f} ms，最大 {stats['max_ms']:.1f} ms"
+        f"（限速间隔 {ctx.probe.pacing.call_interval_s:g}s，不含限速等待）",
+    )
+
+
 # ---------------------------------------------------------------------------
 # 本地 case：raw / connection
 # ---------------------------------------------------------------------------
@@ -1087,6 +1191,7 @@ async def _run_chain(ctx: RunContext, case: ChainCase) -> CaseResult:
         CaseKind.HISTORY_DEPTH: _run_history_depth,
         CaseKind.LIMIT_TRUNCATION: _run_limit_truncation,
         CaseKind.VARIANT_CONSISTENCY: _run_variant_consistency,
+        CaseKind.LATENCY: _run_latency,
     }[case.kind]
     return await handler(ctx, case)
 

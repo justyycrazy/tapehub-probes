@@ -290,6 +290,14 @@ def test_standard_instruments_accepted(asset_type: str | None, instrument: str) 
         ("etf-option", "CN-CFFEX-10011427"),
         ("contract", "CN-CZCE-MA701"),
         ("contract", "CN-CZCE-MA27"),
+        ("stock", "CN-SSE-000001"),
+        ("stock", "CN-SHFE-CU2701"),
+        ("contract", "CN-SHFE-CU2713"),
+        ("contract", "CN-DCE-CU2701"),
+        ("stock", "US-AMEX-AAPL"),
+        ("stock", "CN-CSI-000300"),
+        ("etf-option", "CN-SSE-20000001"),
+        ("forex", "GLOBAL-OTC-SGDUSD"),
     ],
 )
 def test_non_standard_instruments_rejected(asset_type: str | None, instrument: str) -> None:
@@ -298,7 +306,7 @@ def test_non_standard_instruments_rejected(asset_type: str | None, instrument: s
 
 
 def test_market_exchange_vocabulary_matches_public_contract() -> None:
-    assert MARKET_EXCHANGES["CN"] >= {
+    assert MARKET_EXCHANGES["CN"] == {
         "SSE",
         "SZSE",
         "BSE",
@@ -308,8 +316,8 @@ def test_market_exchange_vocabulary_matches_public_contract() -> None:
         "INE",
         "GFEX",
         "CFFEX",
-        "CSI",
     }
+    assert MARKET_EXCHANGES["US"] == {"NYSE", "NASDAQ", "CBOE"}
     assert MARKET_EXCHANGES["GLOBAL"] == {"OTC", "CRYPTO"}
     assert set(ADJUSTS) == {"none", "qfq", "hfq"}
     assert {"contract", "commodity-option", "index-option", "etf-option"} == CONTRACT_ASSET_TYPES
@@ -455,6 +463,34 @@ def history(**overrides: Any) -> dict[str, Any]:
     return merge({"targets": ["stock"], "earliest": "2000-01-01"}, overrides)
 
 
+def test_latency_validates_dimensions_and_repeat() -> None:
+    probe = ProbeFile.model_validate(
+        document(
+            chain={
+                "latency": {
+                    "targets": ["stock"],
+                    "data_type": "bars",
+                    "interval": "P1D",
+                    "repeat": 8,
+                }
+            }
+        )
+    )
+    assert probe.chain is not None and probe.chain.latency is not None
+    assert probe.chain.latency.repeat == 8 and probe.chain.latency.adjust is None
+
+    invalid = [
+        {"targets": ["stock"]},
+        {"targets": ["stock"], "data_type": "quotes", "interval": "P1D"},
+        {"targets": ["stock"], "data_type": "quotes", "adjust": "none"},
+        {"targets": ["stock"], "interval": "P1D", "repeat": 0},
+        {"targets": ["stock"], "interval": "P1D", "repeat": 101},
+    ]
+    for config in invalid:
+        with pytest.raises(ValidationError):
+            ProbeFile.model_validate(document(chain={"latency": config}))
+
+
 def test_history_depth_rejects_contract_like_targets() -> None:
     ProbeFile.model_validate(document(chain={"history_depth": history()}))
     with pytest.raises(ValidationError, match="do not carry"):
@@ -472,6 +508,7 @@ def test_analysis_targets_must_resolve_to_a_declared_target() -> None:
         "history_depth": history(targets=["etf"]),
         "limit_truncation": {"targets": ["etf"], "interval": "P1D", "max_range": "P1Y"},
         "variant_consistency": {"targets": ["etf"], "window": TARGET["window"]},
+        "latency": {"targets": ["etf"], "interval": "P1D"},
     }
     for name, config in unresolved.items():
         with pytest.raises(ValidationError, match="do not resolve"):

@@ -37,7 +37,7 @@ PROVIDERS = (
 
 # (chain case 数, raw case 数, connection case 数, 计划最坏调用数, 文件预算)
 EXPECTED = {
-    "akshare": (137, 1, 0, 428, 480),
+    "akshare": (131, 1, 0, 428, 480),
     "alphafeed": (109, 2, 0, 196, 220),
     "baostock": (102, 3, 0, 258, 260),
     "futunn": (318, 1, 0, 1619, 1700),
@@ -132,25 +132,22 @@ def test_quote_cases_follow_declared_quote_capabilities(
             ), (name, case.case_id)
 
 
-def test_akshare_explicit_skips_all_hit_with_reasons(plans: dict[str, ProviderPlan]) -> None:
-    skipped = [case for case in plans["akshare"].chain_cases if case.skipped]
-    assert [case.case_id for case in skipped] == [
-        "stock@CN-BSE-P1D-none-tencent",
-        "stock@CN-BSE-P1D-qfq-tencent",
-        "stock@CN-BSE-P1D-hfq-tencent",
-        "index@CN-BSE-P1D-none-sina",
-        "index@CN-BSE-P1D-none-tencent",
-        "history-depth-stock@CN-BSE-P1D-tencent",
-    ]
-    assert all((case.skip_reason or "").startswith("explicit skip:") for case in skipped)
+def test_akshare_exchange_scopes_remove_unsupported_cases(plans: dict[str, ProviderPlan]) -> None:
+    case_ids = set(plans["akshare"].case_ids())
+    assert "stock@CN-BSE-P1D-none-eastmoney" in case_ids
+    assert "stock@CN-BSE-P1D-none-sina" in case_ids
+    assert "index@CN-BSE-P1D-none-eastmoney" in case_ids
+    assert not any("tencent" in case_id and "CN-BSE" in case_id for case_id in case_ids)
+    assert not any("sina" in case_id and "index@CN-BSE" in case_id for case_id in case_ids)
+    assert not any(case.skipped for case in plans["akshare"].chain_cases)
 
 
-def test_only_akshare_uses_explicit_skips(plans: dict[str, ProviderPlan]) -> None:
+def test_no_provider_needs_manual_exchange_skips(plans: dict[str, ProviderPlan]) -> None:
     for name, plan in plans.items():
         explicit = [
             case for case in plan.chain_cases if "explicit skip" in (case.skip_reason or "")
         ]
-        assert len(explicit) == (6 if name == "akshare" else 0), name
+        assert not explicit, name
 
 
 def test_undeclared_adjust_diff_cases_stay_visible_as_skipped(

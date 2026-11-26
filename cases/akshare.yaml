@@ -149,23 +149,8 @@ targets:
 
 chain:
   include_declared: true
-  skip:
-    # 变体不对称如实留痕：按 adapter 文档（tapehub-adapter docs/providers/akshare.md），
-    # 新浪/腾讯指数只接受 sh/sz 前缀、腾讯个股只支持 SSE/SZSE，这些组合在公共 API
-    # 必然被拒绝，显式跳过以免无谓占用调用预算
-    - case: index@CN-BSE-P1D-none-sina
-      reason: 新浪变体的指数映射仅接受 SSE/SZSE，BSE 指数不经上游调用即被拒绝
-    - case: index@CN-BSE-P1D-none-tencent
-      reason: 腾讯变体的指数映射仅接受 SSE/SZSE，BSE 指数不经上游调用即被拒绝
-    - case: stock@CN-BSE-P1D-none-tencent
-      reason: 腾讯变体的个股映射仅支持 SSE/SZSE，BSE 个股不经上游调用即被拒绝
-    - case: stock@CN-BSE-P1D-qfq-tencent
-      reason: 腾讯变体的个股映射仅支持 SSE/SZSE，BSE 个股不经上游调用即被拒绝
-    - case: stock@CN-BSE-P1D-hfq-tencent
-      reason: 腾讯变体的个股映射仅支持 SSE/SZSE，BSE 个股不经上游调用即被拒绝
-    # 历史深度按 (interval × variant) 展开，同上
-    - case: history-depth-stock@CN-BSE-P1D-tencent
-      reason: 腾讯变体的个股映射仅支持 SSE/SZSE，BSE 个股不经上游调用即被拒绝
+  # 变体与交易所的窄能力由在线目录 exchanges 直接过滤，不再手工维护 skip。
+  skip: []
   adjust_diff:
     # 周/月线与日线同端点同复权参数，收敛到 P1D 控制预算
     targets: [stock, etf, stock@HK, stock@US]

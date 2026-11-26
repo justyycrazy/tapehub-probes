@@ -128,6 +128,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "stock"
           ],
@@ -218,6 +224,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "index"
           ],
@@ -253,6 +265,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "index"
           ],
@@ -396,6 +414,12 @@
           "markets": [
             "US"
           ],
+          "exchanges": {
+            "US": [
+              "NYSE",
+              "NASDAQ"
+            ]
+          },
           "asset_types": [
             "stock"
           ],
@@ -960,6 +984,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "stock"
           ],
@@ -1046,6 +1076,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "index"
           ],
@@ -1098,6 +1134,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "etf"
           ],
@@ -3765,6 +3807,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "index"
           ],

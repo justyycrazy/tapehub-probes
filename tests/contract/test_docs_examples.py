@@ -80,6 +80,7 @@ def test_probe_file_example_loads_and_expands(tmp_path: Path) -> None:
         "adjust_diff": 2,  # 两组复权对
         "history_depth": 1,
         "limit_truncation": 1,
+        "latency": 1,
     }
     # 显式 skip 必须命中已展开的 case，并带原因留痕
     skipped = [case for case in plan.chain_cases if case.skipped]
@@ -91,9 +92,9 @@ def test_probe_file_example_loads_and_expands(tmp_path: Path) -> None:
     assert len(plan.raw_cases) == 1 and len(plan.connection_cases) == 1
     assert plan.connection_cases[0].instances == 6  # 3 轮 × 每轮 2 个
     public, local = plan.planned_public_api_ops(), plan.planned_local_sdk_calls()
-    # 公共：可用性 3（被跳过的不计）+ 复权 2×2 + 历史深度子预算 24 + 截断 1
+    # 公共：可用性 3（被跳过的不计）+ 复权 2×2 + 历史深度子预算 24 + 截断 1 + 延迟 3
     # 本地：raw（构造 + 1 次调用）+ connection（6 实例 × 创建与首调）
-    assert (public, local) == (32, 14)
+    assert (public, local) == (35, 14)
     assert public + local <= probe.pacing.max_calls
 
 

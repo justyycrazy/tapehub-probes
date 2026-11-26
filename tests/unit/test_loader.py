@@ -154,6 +154,51 @@ def test_exchange_qualified_targets_are_additional_targets() -> None:
     assert by_id(plan, "stream-stock@CN-BSE-demo").asset_type == "stock"
 
 
+def test_exchange_scope_filters_declared_and_analysis_cases() -> None:
+    document = probe_document(
+        targets={
+            "stock": None,
+            "stock@CN": STOCK,
+            "stock@CN-BSE": {**STOCK, "instrument": "CN-BSE-920000"},
+        },
+        chain={
+            "include_declared": True,
+            "history_depth": {
+                "targets": ["stock@CN", "stock@CN-BSE"],
+                "earliest": "2020-01-01",
+            },
+        },
+    )
+    view = daily_view(exchanges={"CN": ["SSE", "SZSE"]})
+    view["capabilities"].append(
+        capability(
+            "bars",
+            variants=["other"],
+            intervals=[interval("P1D", start="2010-01-01T00:00:00+08:00")],
+            adjustments=["none"],
+        )
+    )
+    plan = plan_for(document, view)
+    assert ids(plan, CaseKind.AVAILABILITY) == [
+        "stock@CN-P1D-none-demo",
+        "stock@CN-P1D-none-other",
+        "stock@CN-BSE-P1D-none-other",
+    ]
+    assert ids(plan, CaseKind.HISTORY_DEPTH) == [
+        "history-depth-stock@CN-P1D-demo",
+        "history-depth-stock@CN-P1D-other",
+        "history-depth-stock@CN-BSE-P1D-other",
+    ]
+
+
+def test_exchange_scope_rejects_orphan_target() -> None:
+    document = probe_document(
+        targets={"stock": None, "stock@CN-BSE": {**STOCK, "instrument": "CN-BSE-920000"}}
+    )
+    with pytest.raises(ConfigError, match="孤儿 target"):
+        plan_for(document, daily_view(exchanges={"CN": ["SSE", "SZSE"]}))
+
+
 def test_bare_target_serves_as_market_base() -> None:
     assert by_id(plan_for(probe_document()), "stock-P1D-none-demo").target_key == "stock"
 
@@ -524,6 +569,57 @@ def test_filter_plan_selects_exact_ids_and_rejects_unmatched() -> None:
 def test_plan_over_file_budget_warns_but_is_not_rejected() -> None:
     plan = plan_for(probe_document(pacing={"max_calls": 3}))
     assert any("超出文件预算" in warning for warning in plan.warnings)
+
+
+def test_latency_cases_expand_repeat_for_bars_and_quotes() -> None:
+    bars_plan = plan_for(
+        analysis_document(
+            latency={
+                "targets": ["stock"],
+                "data_type": "bars",
+                "interval": "P1D",
+                "adjust": "qfq",
+                "repeat": 4,
+            }
+        )
+    )
+    case = by_id(bars_plan, "latency-stock-P1D-qfq-demo")
+    assert case.kind == CaseKind.LATENCY and case.expected_calls == 4
+    assert case.latency_data_type == "bars" and case.window_start is not None
+    assert bars_plan.planned_public_api_ops() == 4
+
+    quotes_plan = plan_for(
+        analysis_document(latency={"targets": ["stock"], "data_type": "quotes", "repeat": 3})
+    )
+    case = by_id(quotes_plan, "latency-stock-quotes-demo")
+    assert case.interval is None and case.adjust is None and case.expected_calls == 3
+
+
+def test_latency_rejects_undeclared_operation_or_interval() -> None:
+    with pytest.raises(ConfigError, match="latency"):
+        plan_for(analysis_document(latency={"targets": ["stock"], "interval": "P1W", "repeat": 2}))
+    with pytest.raises(ConfigError, match="latency"):
+        plan_for(
+            analysis_document(latency={"targets": ["stock"], "data_type": "quotes", "repeat": 2}),
+            daily_view(),
+        )
+
+
+def test_latency_marks_undeclared_adjust_as_skipped() -> None:
+    plan = plan_for(
+        analysis_document(
+            latency={
+                "targets": ["stock"],
+                "interval": "P1D",
+                "adjust": "hfq",
+                "repeat": 2,
+            }
+        ),
+        daily_view(),
+    )
+    case = by_id(plan, "latency-stock-P1D-hfq-demo")
+    assert case.skipped and "not declared" in (case.skip_reason or "")
+    assert plan.planned_public_api_ops() == 0
 
 
 def test_connection_plan_over_sub_budget_warns() -> None:

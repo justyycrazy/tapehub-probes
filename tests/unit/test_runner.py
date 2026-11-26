@@ -813,6 +813,76 @@ def call_limit(fake: FakeTapeHub) -> str:
     return fake.bars_calls()[0]["limit"]
 
 
+# latency
+# ---------------------------------------------------------------------------
+
+
+def test_latency_repeats_identical_bars_calls_and_summarizes_timings() -> None:
+    fake = FakeTapeHub()
+    document = analysis(
+        latency={"targets": ["stock"], "interval": "P1D", "repeat": 4}
+    )
+    result = run_provider(fake, document)
+    case = result.cases[0]
+    assert case.verdict == "observe" and case.public_api_ops == 4
+    assert "平均" in case.reason and "最大" in case.reason and "不含限速等待" in case.reason
+    assert len(fake.bars_calls()) == 4
+    assert all(call == fake.bars_calls()[0] for call in fake.bars_calls())
+    observation = case.observation
+    assert observation["requested_calls"] == observation["successful_calls"] == 4
+    assert observation["complete"] is True and len(observation["timings_ms"]) == 4
+    stats = observation["stats"]
+    assert stats["min_ms"] <= stats["mean_ms"] <= stats["max_ms"]
+    assert stats["min_ms"] <= stats["median_ms"] <= stats["max_ms"]
+    assert result.budget["public_api_ops"] == 4
+
+
+def test_latency_supports_quotes() -> None:
+    fake = FakeTapeHub()
+    document = analysis(
+        latency={"targets": ["stock"], "data_type": "quotes", "repeat": 3}
+    )
+    result = run_provider(fake, document)
+    case = result.cases[0]
+    assert case.verdict == "observe" and case.observation["data_type"] == "quotes"
+    assert len(fake.calls("/v1/market/quotes")) == 3 and fake.bars_calls() == []
+
+
+def test_latency_stops_on_first_call_error_and_keeps_prior_stats() -> None:
+    fake = FakeTapeHub()
+    calls = 0
+
+    def fail_second(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            return error_response(request, 502, "UPSTREAM_ERROR", "boom")
+        return echo_bars(request)
+
+    fake.bars_responder = fail_second
+    document = analysis(latency={"targets": ["stock"], "interval": "P1D", "repeat": 4})
+    case = run_provider(fake, document).cases[0]
+    assert case.verdict == "failed" and case.public_api_ops == 2
+    assert case.observation["attempted_calls"] == 2
+    assert case.observation["successful_calls"] == 1
+    assert case.observation["complete"] is False and len(case.observation["timings_ms"]) == 1
+    assert calls == 2
+
+
+def test_latency_budget_exhaustion_preserves_partial_observation() -> None:
+    fake = FakeTapeHub()
+    document = merge(
+        analysis(latency={"targets": ["stock"], "interval": "P1D", "repeat": 3}),
+        {"pacing": {"max_calls": 2}},
+    )
+    result = run_provider(fake, document)
+    case = result.cases[0]
+    assert case.verdict == "skipped" and case.reason == BUDGET_EXHAUSTED_REASON
+    assert case.public_api_ops == 2 and case.observation["successful_calls"] == 2
+    assert case.observation["complete"] is False
+    assert len(fake.bars_calls()) == 2
+
+
 # ---------------------------------------------------------------------------
 # 预算、dry-run、框架异常、取消
 # ---------------------------------------------------------------------------
