@@ -26,6 +26,7 @@ import contextlib
 import datetime as dt
 import logging
 import os
+import signal
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -311,8 +312,11 @@ def _print_plan(plan: ProviderPlan) -> None:
 
 
 def cmd_list(args: argparse.Namespace, settings: Settings) -> int:
-    probes = _select(load_probe_files(args.cases_dir), args.provider)
+    available_probes = load_probe_files(args.cases_dir)
+    probes = _select(available_probes, args.provider)
     catalog = _offline_catalog(args.capabilities)
+    if _requires_full_case_coverage(args):
+        _check_case_coverage(catalog, frozenset(available_probes))
     for probe in probes:
         plan = _planned(probe, catalog, args.case)
         _print_plan(plan)
@@ -332,6 +336,16 @@ def cmd_list(args: argparse.Namespace, settings: Settings) -> int:
 # ---------------------------------------------------------------------------
 # snapshot
 # ---------------------------------------------------------------------------
+
+
+def _requires_full_case_coverage(args: argparse.Namespace) -> bool:
+    return not args.provider and args.cases_dir.resolve() == DEFAULT_CASES_DIR.resolve()
+
+
+def _check_case_coverage(catalog: Catalog, case_providers: frozenset[str]) -> None:
+    uncased = sorted(set(catalog.views) - case_providers)
+    if uncased:
+        raise ConfigError(f"目标目录中的 Provider 缺少 case 文件：{uncased}")
 
 
 async def _fetch_online_catalog(client: TapeHubClient) -> Catalog:
@@ -423,6 +437,7 @@ async def _run_section(
     settings: Settings,
     case_ids: list[str],
     pinned: Catalog | None,
+    case_providers: frozenset[str] | None = None,
 ) -> _Outcome:
     """单个 Provider 段：独立事件循环内取在线目录 → 展开 → 执行，全程保证释放客户端。"""
     client = TapeHubClient(
@@ -430,6 +445,8 @@ async def _run_section(
     )
     try:
         catalog = await _fetch_online_catalog(client)
+        if case_providers is not None:
+            _check_case_coverage(catalog, case_providers)
         if pinned is not None:
             _check_pin(probe.probe, catalog, pinned)
         plan = _planned(probe, catalog, case_ids)
@@ -480,15 +497,16 @@ def _validate_run_mode(args: argparse.Namespace) -> None:
         raise ConfigError("--dry-run 与 --yes 互斥：预演不加 --yes，真跑不加 --dry-run")
     if not args.dry_run and not args.yes:
         raise ConfigError(
-            "探针将发起真实行情 / SDK 调用并消耗上游配额；"
-            "确认请加 --yes，零网络预演请加 --dry-run"
+            "探针将发起真实行情 / SDK 调用并消耗上游配额；确认请加 --yes，零网络预演请加 --dry-run"
         )
     if args.dry_run and args.log_file is not None:
         raise ConfigError("--dry-run 不落盘任何文件，不能与 --log-file 同用")
 
 
 def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
-    probes = _select(load_probe_files(args.cases_dir), args.provider)
+    available_probes = load_probe_files(args.cases_dir)
+    case_providers = frozenset(available_probes) if _requires_full_case_coverage(args) else None
+    probes = _select(available_probes, args.provider)
     secrets = [settings.api_key or ""]
     secrets += [settings.lookup(name) or "" for probe in probes for name in local_env_names(probe)]
     masker = SecretMasker(secrets)
@@ -498,6 +516,8 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     if args.dry_run:
         # 零网络：不构造 HTTP 客户端、不调用 /health、不导入可选 SDK
         catalog = _offline_catalog(args.capabilities)
+        if case_providers is not None:
+            _check_case_coverage(catalog, case_providers)
         logger.info("=== dry-run：目录来源为离线快照，不访问网络 ===")
         for probe in probes:
             result = dry_run_result(_planned(probe, catalog, args.case), env_lookup=settings.lookup)
@@ -522,11 +542,65 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     pending: list[ProbeFile] = []
     interrupted = False
     config_error: ConfigError | None = None
+
+    def evidence_snapshot(final: bool) -> RunEvidence:
+        finished = dt.datetime.now(BEIJING)
+        results = [outcome.result for outcome in outcomes]
+        if final and interrupted:
+            results.extend(
+                _not_run(probe.probe, finished, NOT_RUN_INTERRUPTED) for probe in pending
+            )
+        elif final and config_error is not None:
+            results.extend(
+                _not_run(probe.probe, finished, "未执行：前序 Provider 段配置错误中止了运行")
+                for probe in pending
+            )
+        section_digests = {
+            outcome.result.provider: outcome.catalog["digest"]
+            for outcome in outcomes
+            if outcome.catalog is not None
+        }
+        first_catalog = next(
+            (outcome.catalog for outcome in outcomes if outcome.catalog is not None), None
+        )
+        catalog_summary: dict[str, Any] = dict(first_catalog or {})
+        catalog_summary["base_url"] = safe_base_url(settings.base_url)
+        catalog_summary["section_digests"] = section_digests
+        if first_catalog is None:
+            catalog_summary["origin"] = "online"
+            catalog_summary["note"] = "未取得在线目录（所有探针段都在取目录前后中止）"
+        exit_code = (
+            EXIT_FAILED
+            if (interrupted or any(p.has_failed or p.aborted for p in results))
+            else EXIT_OK
+        )
+        if config_error is not None:
+            exit_code = EXIT_CONFIG
+        evidence = RunEvidence(
+            kind=EVIDENCE_KIND,
+            schema_version=EVIDENCE_SCHEMA_VERSION,
+            mode="run",
+            started_at=started,
+            finished_at=finished,
+            target={
+                "base_url": safe_base_url(settings.base_url),
+                "api_key_configured": settings.api_key is not None,
+            },
+            catalog=catalog_summary,
+            interrupted=interrupted,
+            exit_code=exit_code,
+            providers=results,
+        )
+        evidence.totals = totals_of(results)
+        return evidence
+
     for index, probe in enumerate(probes):
         pending = probes[index + 1 :]
         logger.info("=== 运行探针：%s（真实调用）===", probe.probe)
         try:
-            outcomes.append(asyncio.run(_run_section(probe, settings, args.case, pinned)))
+            outcomes.append(
+                asyncio.run(_run_section(probe, settings, args.case, pinned, case_providers))
+            )
         except SectionInterrupted as exc:
             interrupted = True
             outcomes.append(
@@ -562,55 +636,23 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
             probe.probe,
             outcomes[-1].result.verdict_counts(),
         )
+        try:
+            write_results(evidence_snapshot(False), args.results_dir)
+        except KeyboardInterrupt:
+            interrupted = True
+            break
 
-    finished = dt.datetime.now(BEIJING)
-    results = [outcome.result for outcome in outcomes]
-    if interrupted:
-        results.extend(_not_run(probe.probe, finished, NOT_RUN_INTERRUPTED) for probe in pending)
-    elif config_error is not None:
-        results.extend(
-            _not_run(probe.probe, finished, "未执行：前序 Provider 段配置错误中止了运行")
-            for probe in pending
-        )
-
-    section_digests = {
-        outcome.result.provider: outcome.catalog["digest"]
-        for outcome in outcomes
-        if outcome.catalog is not None
-    }
-    first_catalog = next(
-        (outcome.catalog for outcome in outcomes if outcome.catalog is not None), None
-    )
-    catalog_summary: dict[str, Any] = dict(first_catalog or {})
-    catalog_summary["base_url"] = safe_base_url(settings.base_url)
-    catalog_summary["section_digests"] = section_digests
-    if first_catalog is None:
-        catalog_summary["origin"] = "online"
-        catalog_summary["note"] = "未取得在线目录（所有探针段都在取目录前后中止）"
-
-    exit_code = (
-        EXIT_FAILED if (interrupted or any(p.has_failed or p.aborted for p in results)) else EXIT_OK
-    )
-    if config_error is not None:
-        exit_code = EXIT_CONFIG
-
-    evidence = RunEvidence(
-        kind=EVIDENCE_KIND,
-        schema_version=EVIDENCE_SCHEMA_VERSION,
-        mode="run",
-        started_at=started,
-        finished_at=finished,
-        target={
-            "base_url": safe_base_url(settings.base_url),
-            "api_key_configured": settings.api_key is not None,
-        },
-        catalog=catalog_summary,
-        interrupted=interrupted,
-        exit_code=exit_code,
-        providers=results,
-    )
-    evidence.totals = totals_of(results)
-    json_path, md_path = write_results(evidence, args.results_dir)
+    evidence = evidence_snapshot(True)
+    exit_code = evidence.exit_code
+    previous_int = signal.getsignal(signal.SIGINT)
+    previous_term = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    try:
+        json_path, md_path = write_results(evidence, args.results_dir)
+    finally:
+        signal.signal(signal.SIGINT, previous_int)
+        signal.signal(signal.SIGTERM, previous_term)
     logger.info("JSON 证据：%s", json_path)
     logger.info("Markdown 报告：%s", md_path)
     logger.info("判定统计：%s", evidence.totals["verdicts"])
@@ -633,6 +675,10 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _raise_keyboard_interrupt(_signum: int, _frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
 def main(argv: list[str] | None = None) -> int:
     configure_streams()
     try:
@@ -640,6 +686,8 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:  # argparse 的用法错误 / --help
         return int(exc.code or 0)
     try:
+        if args.command in ("list", "run") and args.case and not args.provider:
+            raise ConfigError("--case 必须与 --provider 同时使用")
         if args.command == "run":
             _validate_run_mode(args)
         settings = build_settings(args.env_file)
@@ -647,6 +695,13 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_list(args, settings)
         if args.command == "snapshot":
             return cmd_snapshot(args, settings)
+        if not args.dry_run:
+            previous_term = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
+            try:
+                return cmd_run(args, settings)
+            finally:
+                signal.signal(signal.SIGTERM, previous_term)
         return cmd_run(args, settings)
     except ConfigError as exc:
         print(f"错误：{exc}", file=sys.stderr)

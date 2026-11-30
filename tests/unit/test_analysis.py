@@ -353,3 +353,20 @@ def test_read_earliest_bar_reads_head_of_window() -> None:
         )
     )
     assert empty.outcome == "no_data" and empty.first_bar is None
+
+
+def test_history_depth_does_not_use_partial_page_as_floor() -> None:
+    async def fetch(start: dt.datetime, end: dt.datetime) -> Any:
+        return analysis.WindowBars([SimpleNamespace(timestamp=start)], partial=True)
+
+    result = asyncio.run(
+        run_history_depth(
+            fetch,
+            earliest=at("2020-01-01T00:00:00+08:00"),
+            latest=at("2026-01-01T00:00:00+08:00"),
+            era_step_years=5,
+        )
+    )
+    assert result.outcome == "not_converged"
+    assert result.first_bar is None and not result.complete
+    assert result.probes[0]["partial"] is True

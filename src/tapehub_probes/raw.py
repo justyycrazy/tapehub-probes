@@ -282,9 +282,46 @@ def _stats(values: list[float]) -> dict[str, float] | None:
 
 
 async def _run_thread(func: Callable[..., Any], kwargs: dict[str, Any], timeout_s: float) -> Any:
-    """在线程里执行同步 SDK 调用并限时；超时抛 ``TimeoutError``，取消向上传播。"""
-    async with asyncio.timeout(timeout_s):
-        return await asyncio.to_thread(func, **kwargs)
+    """在 daemon 线程执行同步调用；超时停止等待，不阻塞事件循环收尾。"""
+    loop = asyncio.get_running_loop()
+    result: asyncio.Future[Any] = loop.create_future()
+
+    def complete(value: Any = None, error: BaseException | None = None) -> None:
+        def publish() -> None:
+            if result.done():
+                return
+            if error is not None:
+                result.set_exception(error)
+            else:
+                result.set_result(value)
+
+        try:
+            loop.call_soon_threadsafe(publish)
+        except RuntimeError:
+            return
+
+    def run() -> None:
+        try:
+            value = func(**kwargs)
+        except BaseException as exc:  # noqa: BLE001 - 原样转发到等待协程
+            complete(error=exc)
+        else:
+            complete(value)
+
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        return await asyncio.wait_for(asyncio.shield(result), timeout_s)
+    except TimeoutError:
+        if result.done():
+            raise
+        result.cancel()
+        error = TimeoutError("local SDK call timed out")
+        error._probe_framework_timeout = True
+        raise error from None
+    except BaseException:
+        if not result.done():
+            result.cancel()
+        raise
 
 
 async def _close_client(
@@ -292,8 +329,7 @@ async def _close_client(
 ) -> bool:
     """关闭单个客户端；返回是否成功（普通异常只返回 False，取消向上传播）。"""
     try:
-        async with asyncio.timeout(timeout_s):
-            await asyncio.to_thread(closer, **kwargs)
+        await _run_thread(closer, kwargs, timeout_s)
         return True
     except Exception:  # noqa: BLE001 - 释放失败如实记录，不上抛
         return False
@@ -361,9 +397,7 @@ async def _construct_client(
             try:
                 resolve_attr(client, close_attr)(**close_kwargs)
             except Exception as exc:  # noqa: BLE001 - 等待方已离开，只能记录释放失败
-                logger.warning(
-                    "  [step     ] late-close %-18s %s", case_id, type(exc).__name__
-                )
+                logger.warning("  [step     ] late-close %-18s %s", case_id, type(exc).__name__)
         return client
 
     try:
@@ -374,9 +408,7 @@ async def _construct_client(
             try:
                 closer = resolve_attr(client, close_attr)
             except Exception as exc:  # noqa: BLE001 - 不掩盖构造等待的原始异常
-                logger.warning(
-                    "  [step     ] late-close %-18s %s", case_id, type(exc).__name__
-                )
+                logger.warning("  [step     ] late-close %-18s %s", case_id, type(exc).__name__)
             else:
                 await _close_client(client, closer, close_kwargs, timeout_s)
         raise
@@ -432,6 +464,8 @@ def raw_verdict(
     if error is not None:
         matched = (
             spec.expect.status == "error"
+            and not isinstance(error, asyncio.CancelledError)
+            and not getattr(error, "_probe_framework_timeout", False)
             and spec.expect.error_contains is not None
             and spec.expect.error_contains in str(error)
         )

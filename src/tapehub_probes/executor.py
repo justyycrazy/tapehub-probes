@@ -157,7 +157,9 @@ class QuoteResponse(_Strict):
     meta: QuoteMeta
 
 
-StreamStatus = Literal["subscribed", "upstream_disconnected", "recycling", "idle_unsubscribed"]
+StreamStatus = Literal[
+    "subscribed", "upstream_disconnected", "recycling", "idle_unsubscribed", "stream_closed"
+]
 
 
 class StatusFrame(_Strict):
@@ -167,6 +169,7 @@ class StatusFrame(_Strict):
     instrument: str
     asset_type: str
     provider: str
+    reason: str | None = None
 
 
 class QuoteFrame(_Strict):
@@ -423,7 +426,11 @@ def bars_violations(parsed: BarsResponse, request: BarsRequest) -> list[str]:
         violations.append(
             f"meta.count={parsed.meta.count} 与实际 bars 数 {len(parsed.data.bars)} 不符"
         )
+    if parsed.meta.count > request.limit:
+        violations.append(f"count={parsed.meta.count} 超过请求 limit={request.limit}")
     timestamps = [bar.timestamp for bar in parsed.data.bars]
+    if any(value < request.start or value > request.end for value in timestamps):
+        violations.append("bars 存在请求闭区间之外的 timestamp")
     if any(later <= earlier for earlier, later in itertools.pairwise(timestamps)):
         violations.append("bars 未按 timestamp 严格升序（存在重复或乱序）")
     return violations
@@ -615,10 +622,21 @@ class QuoteStream:
         """逐帧产出已解码并按公共契约校验的事件；服务端主动结束流时置 ``eof``。"""
         assert self._response is not None
         decoder = SseDecoder()
-        async for line in self._response.aiter_lines():
-            frame = decoder.feed(line)
-            if frame is not None:
-                yield decode_frame(frame[0], frame[1], self._client.masker)
+        try:
+            async for line in self._response.aiter_lines():
+                frame = decoder.feed(line)
+                if frame is not None:
+                    yield decode_frame(frame[0], frame[1], self._client.masker)
+        except (httpx.TimeoutException, TimeoutError) as exc:
+            raise CallTimeout(
+                code="TIMEOUT", message="SSE 中途读取超时", masker=self._client.masker
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise TransportFailure(
+                code="TRANSPORT",
+                message=f"{type(exc).__name__}: {exc}",
+                masker=self._client.masker,
+            ) from exc
         self.eof = True
 
 
@@ -651,6 +669,7 @@ class TapeHubClient:
             timeout=httpx.Timeout(timeout, connect=min(10.0, timeout)),
             transport=transport,
             follow_redirects=False,
+            trust_env=False,
         )
 
     @property

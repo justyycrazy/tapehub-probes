@@ -3,6 +3,12 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      tapehub_ref:
+        description: 可选的 tapehub 配对分支或完整 SHA
+        required: false
+        type: string
 
 jobs:
   python:
@@ -11,9 +17,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: tapehub-probes
+      - name: 确定 sibling 配对版本
+        id: sibling
+        working-directory: tapehub-probes
+        shell: bash
+        env:
+          TARGET_BRANCH: ${{ github.event_name == 'pull_request' && github.base_ref || github.ref_name }}
+          OVERRIDE_REF: ${{ inputs.tapehub_ref }}
+        run: |
+          if [ -n "$OVERRIDE_REF" ]; then
+            ref="$OVERRIDE_REF"
+          elif [ "$TARGET_BRANCH" = "dev" ]; then
+            ref="dev"
+          else
+            ref="$(jq -r '.tapehub // empty' .github/sibling-refs.json)"
+          fi
+          if [ -z "$ref" ]; then
+            echo "未配置 tapehub 的兼容 SHA" >&2
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: YYCrazy/tapehub
+          ref: ${{ steps.sibling.outputs.ref }}
           path: tapehub
       - uses: actions/setup-python@v6
         with:
@@ -26,7 +53,17 @@ jobs:
         working-directory: tapehub-probes
       - run: uv run ruff check .
         working-directory: tapehub-probes
+      - run: uv run ruff format --check .
+        working-directory: tapehub-probes
       - run: uv run pytest
+        working-directory: tapehub-probes
+        env:
+          TAPEHUB_REQUIRE_SIBLING_CONTRACT: "1"
+      - name: 安装最低支持的 PyYAML
+        run: uv pip install --python .venv/bin/python "pyyaml==6.0.2"
+        working-directory: tapehub-probes
+      - name: 验证最低 PyYAML
+        run: uv run --no-sync pytest
         working-directory: tapehub-probes
         env:
           TAPEHUB_REQUIRE_SIBLING_CONTRACT: "1"

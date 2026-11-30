@@ -93,7 +93,9 @@ def floor_responder(floor: dt.datetime) -> Any:
     def responder(request: httpx.Request) -> httpx.Response:
         params = request.url.params
         first, end = max(at(params["start"]), floor), at(params["end"])
-        rows = bars(first, 5) if first <= end else []
+        rows = (
+            [row for row in bars(first, 5) if at(row["timestamp"]) <= end] if first <= end else []
+        )
         return json_response(request, 200, bars_payload(params=params, bars=rows))
 
     return responder
@@ -395,6 +397,24 @@ def test_stream_fails_when_first_business_status_is_not_subscribed() -> None:
         and "（status）" in case.reason
         and "upstream_disconnected" in case.reason
     )
+    assert case.observation["released"] is True
+
+
+def test_stream_reports_terminal_close_reason() -> None:
+    fake = FakeTapeHub()
+    fake.stream_responder = sse(
+        sse_frame("status", status_frame_payload(QUOTE_PARAMS)),
+        sse_frame(
+            "status",
+            {
+                **status_frame_payload(QUOTE_PARAMS, "stream_closed"),
+                "reason": "provider_disabled",
+            },
+        ),
+    )
+    case = stream_case(fake)
+    assert case.verdict == "failed" and "（quote）" in case.reason
+    assert "provider_disabled" in case.reason
     assert case.observation["released"] is True
 
 
@@ -783,7 +803,7 @@ def test_limit_truncation_only_observes_the_public_chain() -> None:
 
 def test_limit_truncation_expect_partial() -> None:
     def truncated(request: httpx.Request) -> httpx.Response:
-        rows = bars(at(request.url.params["start"]), 500)
+        rows = bars(at(request.url.params["start"]), 500, step=dt.timedelta(hours=1))
         return json_response(
             request, 200, bars_payload(params=request.url.params, bars=rows, partial=True)
         )
@@ -819,9 +839,7 @@ def call_limit(fake: FakeTapeHub) -> str:
 
 def test_latency_repeats_identical_bars_calls_and_summarizes_timings() -> None:
     fake = FakeTapeHub()
-    document = analysis(
-        latency={"targets": ["stock"], "interval": "P1D", "repeat": 4}
-    )
+    document = analysis(latency={"targets": ["stock"], "interval": "P1D", "repeat": 4})
     result = run_provider(fake, document)
     case = result.cases[0]
     assert case.verdict == "observe" and case.public_api_ops == 4
@@ -839,9 +857,7 @@ def test_latency_repeats_identical_bars_calls_and_summarizes_timings() -> None:
 
 def test_latency_supports_quotes() -> None:
     fake = FakeTapeHub()
-    document = analysis(
-        latency={"targets": ["stock"], "data_type": "quotes", "repeat": 3}
-    )
+    document = analysis(latency={"targets": ["stock"], "data_type": "quotes", "repeat": 3})
     result = run_provider(fake, document)
     case = result.cases[0]
     assert case.verdict == "observe" and case.observation["data_type"] == "quotes"
@@ -938,7 +954,7 @@ def test_dry_run_reports_would_skip_reasons() -> None:
 
 
 def test_framework_error_in_one_case_does_not_abort_the_section(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     from tapehub_probes import runner
 
@@ -959,6 +975,7 @@ def test_framework_error_in_one_case_does_not_abort_the_section(
         and case_of(result, QUOTE).verdict == "confirmed"
     )
     assert result.aborted is None and result.has_failed
+    assert all(record.exc_info is None for record in caplog.records)
 
 
 def test_disabled_provider_skips_chain_but_local_prerequisites_are_still_checked() -> None:
@@ -1035,3 +1052,54 @@ def test_cancellation_during_hanging_rest_call_stops_new_calls() -> None:
     assert [case.verdict for case in result.cases] == ["confirmed", "skipped", "skipped"]
     assert all(case.reason == INTERRUPTED_REASON for case in result.cases[1:])
     assert len(fake.bars_calls()) == 2  # 中断后不再领取新调用
+
+
+def test_stream_allows_recovery_before_first_quote() -> None:
+    fake = FakeTapeHub()
+    fake.stream_responder = sse(
+        sse_frame("status", status_frame_payload(QUOTE_PARAMS)),
+        sse_frame("status", status_frame_payload(QUOTE_PARAMS, "recycling")),
+        sse_frame("status", status_frame_payload(QUOTE_PARAMS)),
+        sse_frame("quote", quote_frame_payload(QUOTE_PARAMS)),
+    )
+    case = stream_case(fake)
+    assert case.verdict == "confirmed", case.reason
+
+
+def test_call_error_is_not_reported_as_framework_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tapehub_probes import runner
+    from tapehub_probes.executor import CallTimeout
+
+    async def unavailable(_ctx: Any, _case: Any) -> Any:
+        raise CallTimeout(code="TIMEOUT", message="request timed out")
+
+    monkeypatch.setattr(runner, "_run_availability", unavailable)
+    result = run_provider(FakeTapeHub(), probe_document())
+    broken = case_of(result, STOCK)
+    assert broken.verdict == "failed"
+    assert broken.reason == "调用失败：TIMEOUT"
+    assert broken.observation["error"]["error_code"] == "TIMEOUT"
+
+
+def test_stream_transport_failure_reason_does_not_claim_contract_violation() -> None:
+    def broken(request: httpx.Request) -> httpx.Response:
+        async def content() -> Any:
+            yield sse_frame("status", status_frame_payload(request.url.params))
+            raise httpx.ReadError("stream broke", request=request)
+
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=content(),
+            request=request,
+        )
+
+    fake = FakeTapeHub()
+    fake.stream_responder = broken
+    case = stream_case(fake)
+    assert case.verdict == "failed"
+    assert case.observation["error"]["error_code"] == "TRANSPORT"
+    assert "传输失败" in case.reason
+    assert "帧不符合公共契约" not in case.reason

@@ -6,6 +6,7 @@
 
 # 运行产出：整目录 Git 忽略（时点证据，不入库）
 /results/
+/snapshots/*.json
 
 # Python 构建与工具缓存
 /.venv/

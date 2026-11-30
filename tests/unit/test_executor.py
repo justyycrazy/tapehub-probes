@@ -36,11 +36,13 @@ from tapehub_probes.catalog import CatalogResponse, HealthResponse
 from tapehub_probes.executor import (
     ApiError,
     BarsRequest,
+    BarsResponse,
     CallError,
     CallTimeout,
     ContractViolation,
     Quote,
     QuoteRequest,
+    QuoteStream,
     SseDecoder,
     TapeHubClient,
     TransportFailure,
@@ -799,3 +801,47 @@ def test_quote_stream_is_released_when_consumer_is_cancelled() -> None:
         return stream.released, endless.closed
 
     assert run(scenario()) == (True, True)
+
+
+def test_bars_violations_cover_window_and_limit() -> None:
+    request = dataclasses.replace(BARS, limit=1)
+    outside = BarsResponse.model_validate(
+        bars_payload(
+            params=request.params(),
+            bars=bars(at("2025-02-01T00:00:00+08:00"), 1),
+        )
+    )
+    assert any("闭区间" in item for item in bars_violations(outside, request))
+    too_many = BarsResponse.model_validate(
+        bars_payload(params=request.params(), bars=bars(request.start, 2))
+    )
+    assert any("超过请求 limit" in item for item in bars_violations(too_many, request))
+
+
+def test_stream_midway_httpx_error_becomes_transport_failure() -> None:
+    async def content() -> Any:
+        yield sse_frame("status", status_frame_payload(QUOTE.params()))
+        raise httpx.ReadError("stream broke")
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=content(),
+            request=request,
+        )
+    )
+    client = TapeHubClient(BASE_URL, transport=transport)
+
+    async def scenario() -> None:
+        stream = QuoteStream(client, QUOTE, connect_timeout=1)
+        await stream.__aenter__()
+        events = stream.events()
+        first = await anext(events)
+        assert first.event == "status"
+        with pytest.raises(TransportFailure, match="ReadError"):
+            await anext(events)
+        await stream.__aexit__(None, None, None)
+
+    run(scenario())
+    run(client.aclose())

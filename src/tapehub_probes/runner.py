@@ -33,8 +33,10 @@ from tapehub_probes.executor import (
     BarsResponse,
     CallError,
     CallTimeout,
+    ContractViolation,
     QuoteRequest,
     TapeHubClient,
+    TransportFailure,
     count_non_beijing,
     quote_field_report,
     quote_violations,
@@ -240,6 +242,8 @@ def build_context(
     chain = probe.chain
     # 本地凭据值一并登记到脱敏器：raw / connection 的异常文本与样本不得泄露
     local_secrets = [value for name in local_env_names(probe) if (value := env_lookup(name))]
+    masker = SecretMasker([*client.masker.secrets, *local_secrets])
+    client.masker = masker
     return RunContext(
         probe=probe,
         plan=plan,
@@ -248,7 +252,7 @@ def build_context(
         pacer=Pacer(probe.pacing.call_interval_s),
         page_limit=chain.page_limit if chain is not None else DEFAULT_PAGE_LIMIT,
         stream=chain.stream if chain is not None else StreamSpec(),
-        masker=SecretMasker([*client.masker.secrets, *local_secrets]),
+        masker=masker,
         env_lookup=env_lookup,
         connection_remaining=probe.connection_budget.max_instances,
         prerequisites={"extras": {}, "env": {}},
@@ -371,7 +375,7 @@ def _make_fetch(ctx: RunContext, case: ChainCase, counter: dict[str, int]) -> an
             raise BudgetExhausted()
         counter["calls"] += 1
         response = await _timed(ctx, ctx.client.bars(_bars_request(ctx, case, start, end)))
-        return response.data.bars
+        return analysis.WindowBars(response.data.bars, partial=response.meta.partial)
 
     return fetch
 
@@ -424,6 +428,8 @@ async def _run_availability(ctx: RunContext, case: ChainCase) -> CaseResult:
         return _update(base, CaseVerdict.FAILED, "声明能力窗口内返回 0 根 bar")
     if case.min_bars is not None and len(bars) < case.min_bars:
         return _update(base, CaseVerdict.FAILED, f"count {len(bars)} < min_bars {case.min_bars}")
+    if all(rates.get(name) == 1.0 for name in ("open", "high", "low", "close")):
+        return _update(base, CaseVerdict.FAILED, "全部 bar 的 OHLC 价格均为 null")
     all_null = [name for name in case.required_fields if rates.get(name) == 1.0]
     if all_null:
         return _update(
@@ -527,22 +533,36 @@ async def _run_stream(ctx: RunContext, case: ChainCase) -> CaseResult:
                         if event.event == "status" and event.payload.status == "subscribed":
                             break
                         status = getattr(event.payload, "status", None)
+                        reason = getattr(event.payload, "reason", None)
+                        suffix = f"，reason={reason}" if reason else ""
                         raise _StreamFailure(
                             "status",
-                            f"首个业务状态应为 subscribed，实际 {event.event}={status}",
+                            f"首个业务状态应为 subscribed，实际 {event.event}={status}{suffix}",
                         )
                 observation["subscribed_ms"] = _ms(started)
                 step = "quote"
                 async with asyncio.timeout(config.first_quote_timeout_s):
+                    ready = True
                     while True:
                         event = await anext(events)
                         if event.event == "heartbeat":
                             heartbeats += 1
                             continue
-                        if event.event == "quote":
+                        if event.event == "quote" and ready:
                             break
+                        if event.event == "status":
+                            status = event.payload.status
+                            if status == "stream_closed":
+                                reason = event.payload.reason or "unknown"
+                                raise _StreamFailure("quote", f"流提前终结，reason={reason}")
+                            if status in ("recycling", "upstream_disconnected"):
+                                ready = False
+                                continue
+                            if status == "subscribed" and not ready:
+                                ready = True
+                                continue
                         raise _StreamFailure(
-                            "quote", f"subscribed 之后收到 {event.event} 事件而非 quote"
+                            "quote", f"subscribed 之后收到未恢复的 {event.event} 事件而非 quote"
                         )
                 observation["first_quote_ms"] = _ms(started)
             except TimeoutError as exc:
@@ -559,7 +579,15 @@ async def _run_stream(ctx: RunContext, case: ChainCase) -> CaseResult:
                 raise _StreamFailure(step, "流在验证完成前被服务端结束（EOF）") from exc
             except CallError as exc:
                 error = exc.observation()
-                raise _StreamFailure("frame", f"SSE 帧不符合公共契约：{exc.message}") from exc
+                if isinstance(exc, ContractViolation):
+                    step, message = "frame", f"SSE 帧不符合公共契约：{exc.message}"
+                elif isinstance(exc, CallTimeout):
+                    step, message = "timeout", f"SSE 调用超时：{exc.message}"
+                elif isinstance(exc, TransportFailure):
+                    step, message = "transport", f"SSE 传输失败：{exc.message}"
+                else:
+                    step, message = "call", f"SSE 调用失败（{exc.code}）：{exc.message}"
+                raise _StreamFailure(step, message) from exc
             frame = event.payload
             violations = quote_violations(
                 request,
@@ -756,7 +784,7 @@ async def _run_history_depth(ctx: RunContext, case: ChainCase) -> CaseResult:
     spot_note: str | None = None
     spot_probes: list[dict[str, Any]] = []
     try:
-        if expected is not None and earliest < expected:
+        if expected is not None and earliest <= expected:
             spot = await analysis.read_earliest_bar(
                 fetch,
                 earliest=earliest,
@@ -1044,9 +1072,7 @@ async def _run_latency(ctx: RunContext, case: ChainCase) -> CaseResult:
     timings: list[float] = []
     for index in range(case.repeat):
         if not await ctx.take_public():
-            observation = _latency_observation(
-                ctx, case, timings, attempted=index, complete=False
-            )
+            observation = _latency_observation(ctx, case, timings, attempted=index, complete=False)
             return _budget(
                 _base_result(case, index).model_copy(
                     update={"duration_ms": _ms(started), "observation": observation}
@@ -1058,9 +1084,7 @@ async def _run_latency(ctx: RunContext, case: ChainCase) -> CaseResult:
                 assert case.window_start is not None and case.window_end is not None
                 await _timed(
                     ctx,
-                    ctx.client.bars(
-                        _bars_request(ctx, case, case.window_start, case.window_end)
-                    ),
+                    ctx.client.bars(_bars_request(ctx, case, case.window_start, case.window_end)),
                 )
             else:
                 await _timed(
@@ -1091,9 +1115,7 @@ async def _run_latency(ctx: RunContext, case: ChainCase) -> CaseResult:
         timings.append(elapsed)
         _log_step(case.kind.value, case.case_id, f"request#{index + 1} → {elapsed:.1f} ms")
 
-    observation = _latency_observation(
-        ctx, case, timings, attempted=case.repeat, complete=True
-    )
+    observation = _latency_observation(ctx, case, timings, attempted=case.repeat, complete=True)
     stats = observation["stats"]
     return _update(
         _base_result(case, case.repeat).model_copy(
@@ -1218,6 +1240,7 @@ def _provider_result(
         catalog_present=view is not None,
         catalog_enabled=view.enabled if view is not None else None,
         catalog_runtime_status=view.runtime_status if view is not None else None,
+        catalog_contract_status=view.contract_status if view is not None else None,
         catalog_view=view_payload(view),
         chain_skip_reason=ctx.plan.chain_skip_reason,
         aborted=aborted,
@@ -1240,6 +1263,16 @@ async def run_provider_probe(ctx: RunContext) -> ProviderResult:
             _log_life("RUN", kind, case_id)
             try:
                 result = await _run_item(ctx, group, item)
+            except CallError as exc:
+                case_id, kind, dims = _item_identity(group, item)
+                result = make_case(
+                    case_id,
+                    kind,
+                    CaseVerdict.FAILED,
+                    f"调用失败：{exc.code}",
+                    dims=dims,
+                    observation={"error": exc.observation()},
+                )
             except Exception as exc:  # noqa: BLE001 - 单个 case 的框架异常只计入该 case
                 result = _framework_error(group, item, exc, ctx.masker)
             results.append(result)
@@ -1274,7 +1307,7 @@ def _framework_error(group: str, item: Any, exc: BaseException, masker: SecretMa
     """单个 case 的框架异常：记为 failed（PROBE_ERROR），不拖垮整段。"""
     case_id, kind, dims = _item_identity(group, item)
     detail = truncate(redact(f"{type(exc).__name__}: {exc}", masker), 300)
-    logger.exception("case %s 执行异常", case_id)
+    logger.error("case %s 执行异常：%s", case_id, detail)
     return make_case(
         case_id,
         kind,
@@ -1359,6 +1392,7 @@ def dry_run_result(plan: ProviderPlan, *, env_lookup: EnvLookup | None = None) -
         catalog_present=view is not None,
         catalog_enabled=view.enabled if view is not None else None,
         catalog_runtime_status=view.runtime_status if view is not None else None,
+        catalog_contract_status=view.contract_status if view is not None else None,
         catalog_view=view_payload(view),
         chain_skip_reason=plan.chain_skip_reason,
         notes=probe.notes,

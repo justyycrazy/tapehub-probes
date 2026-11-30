@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -27,6 +27,16 @@ HistoryOutcome = Literal["converged", "no_data", "floor_hit", "budget_exhausted"
 
 class BudgetExhausted(Exception):
     """探针调用预算耗尽。"""
+
+
+class PartialWindow(Exception):
+    """上游截断使历史起点无法确定。"""
+
+
+class WindowBars(list[Any]):
+    def __init__(self, values: Iterable[Any] = (), *, partial: bool = False) -> None:
+        super().__init__(values)
+        self.partial = partial
 
 
 class WindowFetch(Protocol):
@@ -249,10 +259,13 @@ async def run_history_depth(
             "start": start.isoformat(),
             "end": end.isoformat(),
             "count": len(bars),
+            "partial": bool(getattr(bars, "partial", False)),
         }
         probes.append(entry)
         if on_step is not None:
             on_step(entry)
+        if entry["partial"]:
+            raise PartialWindow()
         return len(bars) > 0, (bars[0].timestamp if len(bars) else None)
 
     common = {"approx": True, "snap": snap, "probes": probes}
@@ -270,6 +283,8 @@ async def run_history_depth(
                 break
     except BudgetExhausted:
         return _result("budget_exhausted", None, None, calls=calls, complete=False, **common)
+    except PartialWindow:
+        return _result("not_converged", None, None, calls=calls, complete=False, **common)
 
     if anchor is None:
         # 最新档也为空：整个回溯区间无数据
@@ -310,6 +325,8 @@ async def run_history_depth(
                 # 连续性假设被打破（锚点纪元有数据但尾部网格窗全空）：如实报告未收敛
                 return _result("not_converged", None, None, calls=calls, **common)
             first_bar = bar_ts
+    except PartialWindow:
+        return _result("not_converged", None, None, calls=calls, complete=False, **common)
     except BudgetExhausted:
         # 预算中断：已验证非空边界的候选照常产出（约定不回填）
         declared = next_boundary(first_bar, snap) if first_bar is not None else None
@@ -331,8 +348,8 @@ async def read_earliest_bar(
     """单次全窗口调用直接读取最早 bar（声明抽验快路径）。
 
     公共链路按 timestamp 升序分页，``offset=0`` 的首页首根即窗口内最早 bar，
-    因此一次调用即可得到首根实测；若首页被 limit 截断，``page_truncated=True``
-    如实记录（不影响首根）。
+    因此一次调用可得到候选首根；若响应声明 ``partial``，记录该事实并返回
+    ``not_converged``，不得把截断页首根当成真实库底。
     """
     bars = list(await fetch(earliest, latest))
     entry: dict[str, Any] = {
@@ -341,6 +358,18 @@ async def read_earliest_bar(
         "end": latest.isoformat(),
         "count": len(bars),
     }
+    entry["partial"] = bool(getattr(bars, "partial", False))
+    if entry["partial"]:
+        return HistoryDepthResult(
+            outcome="not_converged",
+            earliest_estimate=None,
+            first_bar=None,
+            approx=True,
+            snap=snap,
+            probes=[entry],
+            calls_used=1,
+            complete=False,
+        )
     first_bar = bars[0].timestamp if bars else None
     return HistoryDepthResult(
         outcome="converged" if bars else "no_data",

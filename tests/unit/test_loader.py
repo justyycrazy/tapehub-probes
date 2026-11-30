@@ -695,3 +695,39 @@ def test_load_probe_files_returns_sorted_by_file_name(tmp_path: Path) -> None:
     for name in ("zeta", "alpha", "mid"):
         write(tmp_path, f"{name}.yaml", VALID_YAML.replace("probe: demo", f"probe: {name}"))
     assert list(load_probe_files(tmp_path)) == ["alpha", "mid", "zeta"]
+
+
+def test_analysis_target_without_bars_capability_is_visible_skip() -> None:
+    view = merge(DEMO_VIEW, {"capabilities": [capability("quotes")]})
+    plan = plan_for(
+        analysis_document(
+            limit_truncation={
+                "targets": ["stock"],
+                "interval": "P1D",
+                "max_range": "P1Y",
+            }
+        ),
+        view,
+    )
+    case = by_id(plan, "limit-truncation-stock-unavailable")
+    assert case.skipped and case.skip_reason == "target has no bars capability"
+
+
+def test_all_analysis_builders_expose_missing_bars_capability() -> None:
+    view = merge(DEMO_VIEW, {"capabilities": [capability("quotes")]})
+    configs = [
+        {
+            "adjust_diff": {
+                "targets": ["stock"],
+                "pairs": [["none", "qfq"]],
+                "window": WINDOW,
+            }
+        },
+        {"history_depth": {"targets": ["stock"], "earliest": "2000-01-01"}},
+        {"variant_consistency": {"targets": ["stock"], "window": WINDOW}},
+    ]
+    for config in configs:
+        plan = plan_for(analysis_document(**config), view)
+        assert len(plan.chain_cases) == 1
+        assert plan.chain_cases[0].skipped
+        assert plan.chain_cases[0].skip_reason == "target has no bars capability"

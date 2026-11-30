@@ -1706,6 +1706,12 @@
           "markets": [
             "US"
           ],
+          "exchanges": {
+            "US": [
+              "NYSE",
+              "NASDAQ"
+            ]
+          },
           "asset_types": [
             "stock"
           ],
@@ -1800,6 +1806,12 @@
           "markets": [
             "US"
           ],
+          "exchanges": {
+            "US": [
+              "NYSE",
+              "NASDAQ"
+            ]
+          },
           "asset_types": [
             "etf"
           ],
@@ -2009,6 +2021,12 @@
           "markets": [
             "US"
           ],
+          "exchanges": {
+            "US": [
+              "NYSE",
+              "NASDAQ"
+            ]
+          },
           "asset_types": [
             "stock"
           ],
@@ -2032,6 +2050,12 @@
           "markets": [
             "US"
           ],
+          "exchanges": {
+            "US": [
+              "NYSE",
+              "NASDAQ"
+            ]
+          },
           "asset_types": [
             "etf"
           ],
@@ -3296,6 +3320,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "stock"
           ],
@@ -3347,6 +3377,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "stock"
           ],
@@ -3400,6 +3436,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "index"
           ],
@@ -3475,6 +3517,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "etf"
           ],
@@ -3526,6 +3574,12 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
           "asset_types": [
             "etf"
           ],
@@ -3684,13 +3738,62 @@
           "markets": [
             "CN"
           ],
+          "exchanges": {
+            "CN": [
+              "SSE",
+              "SZSE"
+            ]
+          },
+          "asset_types": [
+            "stock",
+            "index",
+            "etf"
+          ],
+          "delivery": [
+            "rest",
+            "sse"
+          ],
+          "variants": [
+            "tqsdk"
+          ],
+          "intervals": [],
+          "adjustments": [],
+          "fields": [
+            "timestamp",
+            "last_price",
+            "bid_price1",
+            "bid_volume1",
+            "bid_price2",
+            "bid_volume2",
+            "bid_price3",
+            "bid_volume3",
+            "bid_price4",
+            "bid_volume4",
+            "bid_price5",
+            "bid_volume5",
+            "ask_price1",
+            "ask_volume1",
+            "ask_price2",
+            "ask_volume2",
+            "ask_price3",
+            "ask_volume3",
+            "ask_price4",
+            "ask_volume4",
+            "ask_price5",
+            "ask_volume5",
+            "volume",
+            "amount"
+          ]
+        },
+        {
+          "data_type": "quotes",
+          "markets": [
+            "CN"
+          ],
           "asset_types": [
             "contract",
             "continuous",
             "weighted-index",
-            "stock",
-            "index",
-            "etf",
             "commodity-option",
             "index-option",
             "etf-option"

@@ -218,6 +218,10 @@ def normalize_base_url(value: str) -> str:
         raise CatalogError(
             f"TAPEHUB_PROBES_BASE_URL 无效：{value!r}（需为 http(s)://host[:port][/前缀]）"
         )
+    try:
+        _ = parts.port
+    except ValueError as exc:
+        raise CatalogError(f"TAPEHUB_PROBES_BASE_URL 端口无效：{value!r}") from exc
     if parts.username is not None or parts.password is not None:
         raise CatalogError(
             "TAPEHUB_PROBES_BASE_URL 不得携带 userinfo；API Key 只经 X-Api-Key 头发送"
@@ -310,6 +314,7 @@ class Catalog:
                 name: {
                     "enabled": view.enabled,
                     "runtime_status": view.runtime_status,
+                    "contract_status": view.contract_status,
                     "capabilities": len(view.capabilities),
                     "default_variant": dict(view.default_variant),
                 }

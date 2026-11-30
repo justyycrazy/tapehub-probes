@@ -11,6 +11,9 @@ import yaml
 from tapehub_probes.schema import (
     _CN_OPTION_PRODUCTS,
     _CN_SECURITY_RULES,
+    _FOREX_CURRENCIES,
+    _HK_MAX_DIGITS,
+    _US_STOCK_RE,
     CN_FUTURES_PRODUCTS,
     STANDARD_INSTRUMENTS,
     InstrumentError,
@@ -51,6 +54,20 @@ def accept(code: str, asset_type: str) -> bool:
 
 def test_standard_combinations_match_go_rules(rules: dict) -> None:
     assert combinations(rules) == STANDARD_INSTRUMENTS
+
+
+def test_security_and_currency_shapes_match_go_rules(rules: dict) -> None:
+    assert rules["us_stock"]["pattern"] == _US_STOCK_RE.pattern
+    assert rules["hk_stock"]["max_digits"] == _HK_MAX_DIGITS
+    assert frozenset(rules["forex"]["currencies"]) == _FOREX_CURRENCIES
+    for code, asset_type in [
+        ("US-NASDAQ-AAPL-EXTRA", "stock"),
+        ("US-NASDAQ-12345", "stock"),
+        ("US-NASDAQ-A/B", "stock"),
+        ("HK-HKEX-ABC", "stock"),
+        ("HK-HKEX-1.2.3", "stock"),
+    ]:
+        assert not accept(code, asset_type), code
 
 
 def test_cn_security_rules_match_go_rules(rules: dict) -> None:

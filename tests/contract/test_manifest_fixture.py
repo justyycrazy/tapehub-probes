@@ -89,6 +89,19 @@ def expected_document(manifest_dir: Path, template: dict) -> dict:
     return expected
 
 
+def test_case_files_cover_all_manifest_providers() -> None:
+    if not MANIFESTS.is_dir():
+        if os.getenv("TAPEHUB_REQUIRE_SIBLING_CONTRACT") == "1":
+            pytest.fail(f"缺少 Go manifest 目录：{MANIFESTS}")
+        pytest.skip("未找到 ../tapehub/configs/providers")
+    manifest_names = {
+        yaml.safe_load(path.read_text(encoding="utf-8"))["provider"]
+        for path in MANIFESTS.glob("*.yaml")
+    }
+    case_names = {path.stem for path in (ROOT / "cases").glob("*.yaml")}
+    assert case_names == manifest_names
+
+
 def test_catalog_fixture_is_derived_from_go_manifests() -> None:
     if not MANIFESTS.is_dir():
         if os.getenv("TAPEHUB_REQUIRE_SIBLING_CONTRACT") == "1":

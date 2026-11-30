@@ -15,6 +15,7 @@ import importlib.machinery
 import json
 import logging
 import shutil
+import signal
 import socket
 import sys
 import types
@@ -384,9 +385,7 @@ def test_top_level_traceback_is_verbose_only_and_masked(
     secret = "top-level-secret-value"
 
     def fail(args: argparse.Namespace, _settings: cli.Settings) -> int:
-        logging_setup.setup_logging(
-            verbose=args.verbose, masker=SecretMasker([secret])
-        )
+        logging_setup.setup_logging(verbose=args.verbose, masker=SecretMasker([secret]))
         raise RuntimeError(f"upstream rejected {secret}")
 
     monkeypatch.setattr(cli, "cmd_run", fail)
@@ -1035,4 +1034,68 @@ def test_snapshot_then_offline_list_and_dry_run(
     out = capsys.readouterr().out
     assert "目录来源：默认快照" in out and "离线，不访问网络" in out
     assert cli.main(["run", "--dry-run"]) == cli.EXIT_OK
+    assert not (workspace / "results").exists()
+
+
+def test_sigterm_uses_controlled_interruption(monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupted(_args: Any, _settings: Any) -> int:
+        signal.raise_signal(signal.SIGTERM)
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_run", interrupted)
+    assert cli.main(["run", "--yes"]) == cli.EXIT_FAILED
+
+
+def test_case_filter_requires_explicit_provider() -> None:
+    assert cli.main(["list", "--case", "availability-stock-P1D-demo"]) == cli.EXIT_CONFIG
+
+
+def test_online_provider_without_case_file_is_config_error(
+    workspace: Path, install_hub: Callable[..., list[TapeHubClient]]
+) -> None:
+    write_probe(workspace / "cases", probe_document())
+    ghost = merge(DEMO_VIEW, {"provider": "ghost"})
+    install_hub(FakeTapeHub(catalog=catalog_payload(DEMO_VIEW, ghost)))
+    assert cli.main(["run", "--yes"]) == cli.EXIT_CONFIG
+    _evidence, report = read_evidence(workspace)
+    assert "ghost" in report and "缺少 case 文件" in report
+
+
+def test_custom_subset_cases_ignore_unrelated_catalog_providers(
+    workspace: Path, install_hub: Callable[..., list[TapeHubClient]]
+) -> None:
+    write_probe(workspace / "custom" / "cases", probe_document())
+    ghost = merge(DEMO_VIEW, {"provider": "ghost"})
+    install_hub(FakeTapeHub(catalog=catalog_payload(DEMO_VIEW, ghost)))
+    assert (
+        cli.main(
+            [
+                "run",
+                "--yes",
+                "--provider",
+                "demo",
+                "--cases-dir",
+                str(workspace / "custom" / "cases"),
+            ]
+        )
+        == cli.EXIT_OK
+    )
+
+
+def test_explicit_provider_ignores_unrelated_catalog_providers(
+    workspace: Path, install_hub: Callable[..., list[TapeHubClient]]
+) -> None:
+    write_probe(workspace / "cases", probe_document())
+    ghost = merge(DEMO_VIEW, {"provider": "ghost"})
+    install_hub(FakeTapeHub(catalog=catalog_payload(DEMO_VIEW, ghost)))
+    assert cli.main(["run", "--yes", "--provider", "demo"]) == cli.EXIT_OK
+
+
+def test_full_dry_run_uses_same_catalog_coverage_rule(
+    workspace: Path, sealed_network: None
+) -> None:
+    write_probe(workspace / "cases", probe_document())
+    ghost = merge(DEMO_VIEW, {"provider": "ghost"})
+    snapshot_file(workspace / "snapshots" / "capabilities.json", DEMO_VIEW, ghost)
+    assert cli.main(["run", "--dry-run"]) == cli.EXIT_CONFIG
     assert not (workspace / "results").exists()

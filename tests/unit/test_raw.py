@@ -30,11 +30,13 @@ from support import (
 from tapehub_probes.raw import (
     BUDGET_EXHAUSTED_REASON,
     MissingEnvError,
+    _run_thread,
     check_local_requires,
     count_rows,
     error_observation,
     fields_present,
     interpolate,
+    raw_verdict,
     resolve_attr,
     run_connection_case,
     run_raw_case,
@@ -814,7 +816,7 @@ def test_connection_cancellation_closes_pending_clients(fake_sdk: types.ModuleTy
         FakeClient.first_call_gate.set()
 
     run(scenario())
-    assert 1 <= len(FakeClient.instances) <= 2  # 取消时第二个实例可能尚未创建
+    assert 0 <= len(FakeClient.instances) <= 2  # daemon 调度下取消可能早于构造
     assert all(client.closed for client in FakeClient.instances)
     FakeClient.first_call_gate = None
     FakeClient.entered_gate = None
@@ -939,3 +941,35 @@ def test_runner_interrupt_during_raw_call_still_closes_client(fake_sdk: types.Mo
     assert [client.closed for client in FakeClient.instances] == [True]
     FakeClient.first_call_gate = None
     FakeClient.entered_gate = None
+
+
+def test_daemon_timeout_does_not_block_event_loop_cleanup() -> None:
+    gate = threading.Event()
+
+    def blocked() -> None:
+        gate.wait(10)
+
+    async def scenario() -> None:
+        with pytest.raises(TimeoutError) as caught:
+            await _run_thread(blocked, {}, 0.02)
+        assert caught.value._probe_framework_timeout
+
+    started = time.monotonic()
+    run(scenario())
+    assert time.monotonic() - started < 1
+    gate.set()
+
+
+def test_framework_timeout_cannot_satisfy_expected_sdk_error() -> None:
+    spec = raw_spec(client_case(expect={"status": "error", "error_contains": ""}))
+    framework_timeout = TimeoutError("probe wait expired")
+    framework_timeout._probe_framework_timeout = True
+    _, _, matched = raw_verdict(spec, error=framework_timeout, rows=None, fields_ok=None)
+    assert not matched
+    _, _, matched = raw_verdict(spec, error=TimeoutError("SDK timeout"), rows=None, fields_ok=None)
+    assert matched
+
+
+def test_client_masker_includes_local_sdk_credentials() -> None:
+    context = context_for(raw_document(client_case()))
+    assert TOKEN in context.client.masker.secrets

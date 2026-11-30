@@ -22,22 +22,9 @@ CASES_DIR = ROOT / "cases"
 FIXTURE = ROOT / "tests" / "fixtures" / "catalog_sample.json"
 TODAY = dt.date(2026, 11, 24)
 
-PROVIDERS = (
-    "ths",
-    "futunn",
-    "tiingo",
-    "alphafeed",
-    "tickflow",
-    "tushare",
-    "twelvedata",
-    "akshare",
-    "baostock",
-    "tqsdk",
-)
-
 # (chain case 数, raw case 数, connection case 数, 计划最坏调用数, 文件预算)
 EXPECTED = {
-    "akshare": (131, 1, 0, 428, 480),
+    "akshare": (129, 1, 0, 422, 480),
     "alphafeed": (109, 2, 0, 196, 220),
     "baostock": (102, 3, 0, 258, 260),
     "futunn": (318, 1, 0, 1619, 1700),
@@ -76,8 +63,8 @@ def plans(catalog: Catalog, files: dict[str, ProbeFile]) -> dict[str, ProviderPl
     }
 
 
-def test_exactly_the_ten_provider_case_files(files: dict[str, ProbeFile]) -> None:
-    assert set(files) == set(PROVIDERS) and len(PROVIDERS) == 10
+def test_case_files_match_expected_coverage(files: dict[str, ProbeFile]) -> None:
+    assert set(files) == set(EXPECTED)
 
 
 def test_every_plan_expands_within_its_file_budget(plans: dict[str, ProviderPlan]) -> None:

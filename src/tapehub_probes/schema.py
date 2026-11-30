@@ -263,6 +263,8 @@ _INSTRUMENT_RE = re.compile(
     r"^([A-Za-z][A-Za-z0-9]{0,7})-([A-Za-z][A-Za-z0-9]{0,15})-([A-Za-z0-9/][A-Za-z0-9/._-]{0,31})$"
 )
 _CN_SECURITY_RE = re.compile(r"^[0-9]{6}$")
+_US_STOCK_RE = re.compile(r"^[A-Z]{1,5}(?:\.[A-Z])?$")
+_HK_MAX_DIGITS = 5
 _CN_CONTRACT_RE = re.compile(r"^(?P<product>[A-Z]{1,2})[0-9]{2}(?P<month>0[1-9]|1[0-2])$")
 _CN_CONTINUOUS_RE = re.compile(r"^[A-Z]{1,2}$")
 _OPTION_SYMBOL_RE = re.compile(r"^(?P<product>[A-Z]{1,2})[0-9]{4}[CP][0-9]+(?:\.[0-9]+)?$")
@@ -349,6 +351,12 @@ def parse_instrument(value: str, asset_type: str | None = None) -> Instrument:
             raise InstrumentError(f"invalid instrument {value!r}: invalid ETF option symbol")
     elif asset_type in ("commodity-option", "index-option"):
         _validate_cn_option(instrument, value)
+    elif instrument.market == "US" and not _US_STOCK_RE.fullmatch(instrument.symbol):
+        raise InstrumentError(f"invalid instrument {value!r}: invalid US security symbol")
+    elif instrument.market == "HK" and (
+        not instrument.symbol.isdigit() or len(instrument.symbol) > _HK_MAX_DIGITS
+    ):
+        raise InstrumentError(f"invalid instrument {value!r}: invalid HK security symbol")
     elif instrument.market == "CN" and asset_type in ("stock", "index", "etf"):
         _validate_cn_security(instrument, asset_type, value)
     return instrument
@@ -727,6 +735,7 @@ class VariantConsistencySpec(_Strict):
     window: WindowSpec
     fields: list[BarField] = Field(default_factory=lambda: ["close"], min_length=1, max_length=6)
     intervals: list[IntervalCode] = Field(default_factory=list)
+    adjust: Adjust = "none"
     tolerance: float = Field(default=0.0, ge=0, allow_inf_nan=False)
 
     @field_validator("fields", "intervals")

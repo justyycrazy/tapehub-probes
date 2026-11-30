@@ -112,6 +112,7 @@ class ProviderResult(_Strict):
     catalog_present: bool
     catalog_enabled: bool | None = None
     catalog_runtime_status: str | None = None
+    catalog_contract_status: str | None = None
     catalog_view: dict[str, Any] | None = None
     chain_skip_reason: str | None = None
     aborted: str | None = None
@@ -486,6 +487,7 @@ def render_markdown(evidence: RunEvidence) -> str:
             f"- 目录：{'存在' if provider.catalog_present else '不在目标目录中'}，"
             f"enabled={provider.catalog_enabled}，"
             f"runtime_status={provider.catalog_runtime_status or '—'}，"
+            f"contract_status={provider.catalog_contract_status or '—'}，"
             f"声明能力 {len(view.get('capabilities') or [])} 条"
         )
         lines.append(
@@ -519,7 +521,8 @@ def render_markdown(evidence: RunEvidence) -> str:
         "判定枚举：confirmed / failed / suspect / skipped / observe；"
         "退出码 0 = 运行完成，1 = 存在 failed 或段异常中止，"
         "2 = 参数、配置、目录或 schema 错误。",
-        "历史深度只以实测 first_bar 为据；earliest_estimate 不参与判定。"
+        "历史深度只以未截断响应中的实测 first_bar 为据；partial 页不确认真实库底，"
+        "earliest_estimate 不参与判定。"
         "over-claim 只报告，触底、预算耗尽与未收敛不形成回填建议。",
         "limit_truncation 只描述公共链路的 count、partial 与窗口覆盖，"
         "不从聚合响应反推上游单次请求上限。",

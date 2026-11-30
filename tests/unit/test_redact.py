@@ -114,3 +114,8 @@ def test_log_timestamps_are_beijing_time_with_explicit_offset() -> None:
     # 调用方显式给了 datefmt 时按 datefmt 输出，时间口径仍是北京时间
     custom = MaskingFormatter("%(asctime)s", datefmt="%Y/%m/%d %H:%M %z").format(record)
     assert custom == "2026/11/24 10:00 +0800"
+
+
+def test_compound_secret_names_use_generic_redaction() -> None:
+    for name in ("app_secret", "access_token", "client_secret", "refresh_token"):
+        assert redact(f"{name}=secret-value-1234") == f"{name}=***"

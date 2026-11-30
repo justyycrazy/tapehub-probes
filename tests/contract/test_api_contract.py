@@ -639,7 +639,7 @@ def test_provider_view_exposes_the_documented_fields() -> None:
 def test_sample_catalog_honours_documented_delivery_semantics() -> None:
     """文档：quotes 的 delivery 声明公共交付形式，支持快照流的 Provider 同时包含 rest 与 sse。"""
     catalog = load_snapshot(SAMPLE)
-    assert len(catalog.views) == 10
+    assert len(catalog.views) == len(catalog.ordered) > 0
     for view in catalog.ordered:
         assert set(view.default_variant) <= ASSET_TYPES, view.provider
         for capability in view.capabilities:

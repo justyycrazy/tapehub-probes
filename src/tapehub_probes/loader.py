@@ -469,6 +469,27 @@ def _analysis_groups(
     return groups
 
 
+def _append_missing_bars_cases(kind: CaseKind, groups: list[_Group], out: list[ChainCase]) -> None:
+    for target, caps in groups:
+        if caps:
+            continue
+        out.append(
+            ChainCase(
+                case_id=f"{kind.value.replace('_', '-')}-{target.key}-unavailable",
+                kind=kind,
+                asset_type=target.ref.asset_type,
+                target_key=target.key,
+                instrument=target.instrument.code,
+                market=target.market,
+                exchange=target.instrument.exchange,
+                variant="unavailable",
+                window_start=day_start(target.spec.window.start),
+                window_end=day_end(target.spec.window.end),
+                skip_reason="target has no bars capability",
+            )
+        )
+
+
 def _adjust_diff_cases(config: AdjustDiffSpec, groups: list[_Group], out: list[ChainCase]) -> None:
     """按 (interval × variant × pair) 全量展开复权生效性探针。"""
     seen: set[str] = set()
@@ -550,7 +571,7 @@ def _limit_truncation_cases(
     """
     for target, caps in groups:
         if not caps:
-            continue  # 目标只被 quotes 能力覆盖：没有 bars 链路可观察
+            continue
         window_end = day_end(target.spec.window.end)
         owners: dict[str, Capability] = {}
         for cap in caps:
@@ -613,6 +634,8 @@ def _variant_consistency_cases(
         for cap in caps:
             for interval in _narrowed(cap, config.intervals):
                 for adjust in cap.adjustments:
+                    if adjust != config.adjust:
+                        continue
                     slot = grouped.setdefault((interval, adjust), {})
                     declared = fields.setdefault((interval, adjust), [])
                     for variant in cap.variants:
@@ -785,10 +808,12 @@ def build_plan(
                     continue
                 groups = _analysis_groups(probe, targets, view, config.targets)
                 _check_narrowing(name, config.intervals, groups)
+                _append_missing_bars_cases(CaseKind(name), groups, cases)
                 builder(config, groups, cases)
             if chain.limit_truncation is not None:
                 config = chain.limit_truncation
                 groups = _analysis_groups(probe, targets, view, config.targets)
+                _append_missing_bars_cases(CaseKind.LIMIT_TRUNCATION, groups, cases)
                 _limit_truncation_cases(chain.page_limit, config, groups, cases)
             if chain.latency is not None:
                 config = chain.latency

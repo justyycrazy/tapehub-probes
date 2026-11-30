@@ -119,6 +119,7 @@ tests/unit, tests/contract 单元测试与契约测试
 
 ```bash
 uv run ruff check .
+uv run ruff format --check .
 uv run pytest
 ```
 
@@ -132,6 +133,8 @@ TapeHub；唯一放行的是 asyncio 创建事件循环自管道时的内部 soc
 `test_instrument_rules.py` 和 `test_manifest_fixture.py` 分别从 Go 标的规则与 manifest
 派生语义样例并校验离线目录。CI 并列检出 TapeHub 且设置
 `TAPEHUB_REQUIRE_SIBLING_CONTRACT=1`，sibling 缺失会失败；其他本机环境下这部分可明确跳过。
+
+main 的 `.github/sibling-refs.json` 必须固定到通过联合验证的 TapeHub 功能提交。新增或修改 sibling 测试所调用的驱动、辅助函数和夹具能力时，即使公共 manifest 未变，也按“功能提交 → 联合验证 → 单独 pin/文档提交”处理；不要让 pin-only 提交再触发反向引用级联。
 
 ## 文档
 

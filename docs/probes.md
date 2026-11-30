@@ -94,7 +94,7 @@ uv run tapehub-probes run      [--provider NAME]... [--case ID]... (--dry-run | 
 | 参数 | 说明 |
 | --- | --- |
 | `--provider NAME` | 只处理指定 Provider，可重复；重复项只算一次并保持给定顺序 |
-| `--case ID` | 只处理**精确匹配**的 case id，可重复。前缀不算命中 |
+| `--case ID` | 只处理**精确匹配**的 case id，可重复。前缀不算命中；必须与 `--provider` 同时使用，避免跨全部 Provider 的隐式未命中 |
 | `--cases-dir DIR` | 探针文件目录，默认 `./cases` |
 | `--capabilities PATH` | 能力目录快照。`list` / `dry-run`：离线目录来源（默认 `./snapshots/capabilities.json`）；真跑：比对锚点（见 [5.1](#51-来源与优先级)） |
 | `--env-file FILE` | 显式加载的 `KEY=VALUE` 文件（支持注释、`export` 前缀、成对引号与行尾注释） |
@@ -274,6 +274,7 @@ YAML 中的重复键在加载期直接报错。
 | `window` | `{start, end}` | 必需 | 对比窗口 |
 | `fields` | list[BarField] | `[close]` | 参与对比的字段，1..6 个 |
 | `intervals` | list[IntervalCode] | `[]` | 显式收敛 interval 维度 |
+| `adjust` | Adjust | `none` | 跨源对比使用的复权口径；默认仅比较不复权序列，复权绝对价由各 Provider 的 `adjust_diff` 独立验证 |
 | `tolerance` | float | 0.0 | 绝对容差；差异幅度始终如实记录 |
 
 `latency`：
@@ -357,7 +358,7 @@ YAML 中的重复键在加载期直接报错。
 - 分析探针的 `targets` 解析不到任何已声明目标；
 - `history_depth.targets` 含合约 / 期权目标；
 - 分析探针 `intervals` 里显式收敛的周期没有在任何目标的声明里出现；
-- `--provider` / `--case` 未命中。
+- `--provider` / `--case` 未命中；使用默认 `cases/` 且未显式选择 Provider 时，目录包含没有 case 文件的 Provider 会报配置错误。自定义子集目录或显式 `--provider` 不被无关 Provider 阻断，list/dry-run/run 共用同一覆盖规则。
 
 ### 6.8 带原因的跳过（`skipped`，不是错误）
 
@@ -525,7 +526,7 @@ notes: 结论回填由人工确认后单独提交，探针不自动修改任何 
 1. **建连**：HTTP 200 且 `Content-Type: text/event-stream`。受理错误（如 422
    `UNSUPPORTED_CAPABILITY`、429 `STREAM_LIMIT_REACHED`）在响应头发出前以统一错误包络返回；
 2. **首业务状态**：`first_status_timeout_s` 内收到 `status=subscribed`。心跳帧照常计数并跳过；
-   收到其他业务事件即失败；
+   收到其他业务事件即失败；`stream_closed` 为明确终态，失败信息保留其可选 `reason`；
 3. **首个 quote**：`first_quote_timeout_s` 内收到 `quote` 帧；
 4. **归属**：`quote` 帧的 `provider` / `variant` / `instrument` / `asset_type` 与请求一致，帧结构
    符合公共契约；
@@ -632,9 +633,9 @@ notes: 结论回填由人工确认后单独提交，探针不自动修改任何 
 | `no_data` | 搜索区间内无数据 | 只报告 |
 | `floor_hit` | 全部纪元都有数据：撞到搜索下限，而不是测到了真实库底 | **不下结论**；下轮调低 `earliest` 重探，不回填 |
 | `budget_exhausted` | 子预算耗尽，搜索提前停止 | **不形成回填建议** |
-| `not_converged` | 锚点纪元有数据，但尾部网格窗为空或没有网格点（连续性假设被打破） | **不形成回填建议** |
+| `not_converged` | 连续性假设被打破、没有网格点，或响应 `partial` 使历史起点不可确定 | **不形成回填建议** |
 
-- **判定只看 `first_bar`**（实测首根），不看返回了多少根。
+- **判定只看可信响应的 `first_bar`**（实测首根），不看返回了多少根；`meta.partial=true` 的截断页不用于确认真实库底。
 - 触底、预算耗尽、未收敛一律不给回填建议。
 - 合约 / 期权目标不承载资产类历史深度，不能出现在 `history_depth.targets` 里。
 - **多 variant 取保守边界**：报告的「历史深度回填参考表」按 `(provider, target, interval)`
@@ -695,6 +696,7 @@ notes: 结论回填由人工确认后单独提交，探针不自动修改任何 
 
 - 控制台只输出进度与结论；完整 DEBUG 细节经 `--log-file` 落盘，时间戳为北京时间并带显式
   `+08:00` 偏移。
+- 人读报告和目录摘要同时携带 `contract_status`，可区分 digest mismatch、未验证契约和 adapter 未注册。
 - 所有 handler 都经脱敏 Formatter。HTTP 日志只有路径、`provider` / `variant`、状态码与
   耗时——没有查询串，没有响应体。
 - 不记录 SDK 调用的 kwargs、异常回溯原文或完整响应；错误文本有长度上限。
@@ -815,7 +817,7 @@ notes: 结论回填由人工确认后单独提交，探针不自动修改任何 
 | 中断落在释放连接阶段 | 该段已跑完的结果原样保留，按「已中断」上报，不再启动下一段 | 1 |
 | 中断落在取目录阶段 | 该段记为「未取得结果」，证据照常落盘 | 1 |
 
-**真跑无论怎样结束都会落盘已得证据**。被中断的结果不完整，报告里会明确标注。
+**真跑无论怎样结束都会落盘已得证据**。每个 Provider 段完成后以同一运行时间戳原子更新证据和报告；SIGTERM 与 Ctrl-C 进入统一中断收尾，最终写盘期间忽略重复信号。被中断的结果不完整，报告里会明确标注。不可取消的同步 SDK 调用由 daemon 线程承载，超时只停止等待，不会拖住事件循环或默认线程池收尾，也不能强杀第三方工作线程。框架自身等待超时不满足 raw 的上游 `status:error` 期望。
 
 ---
 
@@ -823,6 +825,7 @@ notes: 结论回填由人工确认后单独提交，探针不自动修改任何 
 
 ```bash
 uv run ruff check .
+uv run ruff format --check .
 uv run pytest
 ```
 

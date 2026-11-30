@@ -1,6 +1,6 @@
 # AkShare 数据探针：三数据源（eastmoney/sina/tencent）可用性与同标的一致性、
-# CN 证券逐所复验（SZSE/BSE）、期货六所、复权生效性、证券类历史深度，
-# 及北交所收录监测（负闸门）。
+# CN 证券逐所复验（SZSE/BSE）、HK/US 证券、CN 期货六所、
+# 复权生效性、证券类历史深度，及北交所收录监测（负闸门）。
 #
 # chain 部分是目标 TapeHub 公共交付链路的黑盒验证：AkShare 无上游凭据，
 # 探针本机同样不需要任何凭据。当前目录只声明 bars，不展开 quote / stream case。
@@ -16,8 +16,8 @@ pacing:
   call_interval_s: 5.0
   timeout_s: 60
   # 最坏构成：availability 103 + adjust_diff 24（4 目标 × P1D，合计 3 variant 组合
-  # × 2 pair × 2 调）+ history_depth 12 case × 最坏 24 + variant_consistency 4 case
-  # × 3 调 + raw 1 调 = 428；预算 480 留余量
+  # × 2 pair × 2 调）+ history_depth 12 case × 最坏 24 + variant_consistency 2 case
+  # × 3 调 + raw 1 调 = 422；预算 480 留余量
   # （声明抽验命中时深度 case 只需 1 调，典型约 180）
   max_calls: 480
 
@@ -54,7 +54,7 @@ targets:
     min_bars: 10
   index@CN-BSE:
     instrument: CN-BSE-899050
-    # 北证 50：仅东财变体接受 BSE 指数，新浪/腾讯变体见 chain.skip
+    # 北证 50：仅东财变体接受 BSE 指数，新浪/腾讯变体由在线目录 exchanges 过滤
     window: {start: 2025-01-01, end: 2025-12-31}
     min_bars: 10
   etf:
@@ -169,12 +169,14 @@ chain:
     era_step_years: 10
     max_calls: 24
   variant_consistency:
-    # 同一查询在 eastmoney/sina/tencent 下的序列一致性（三数据源一致性结论）。
+    # 跨源只比较不复权的收盘价和成交量；各源复权基准不同，qfq/hfq 由 adjust_diff 独立验证。
     # 只有日线由三个数据源共同声明，显式收敛到 P1D（周/月线仅东财单源，无可比）
+    # 个股成交量每轮必判存疑，属预期：东财、腾讯按整手计（100 的整数倍），新浪精确到股，相差不超过 50 股；收盘价与指数不受影响。
     targets: [stock, index]
     window: {start: 2025-06-01, end: 2025-12-31}
     intervals: [P1D]
-    fields: [close]
+    adjust: none
+    fields: [close, volume]
     tolerance: 0.01      # 指数新浪源多一位小数（±0.005）属表示层精度差，不是口径不一致
 
 raw:

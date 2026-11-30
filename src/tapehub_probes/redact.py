@@ -22,8 +22,8 @@ _MASK = "***"
 # 通用兜底：name["]=[ "]value 形态（URL 查询串、Header、JSON、异常文本）；
 # 允许 ``Authorization: Bearer xxx`` / ``Basic xxx`` 这类带认证方案的写法
 _NAMED_SECRET_RE = re.compile(
-    r"(?i)\b(token|api[_-]?key|apikey|app[_-]?key|access[_-]?key|password|passwd|"
-    r"secret|signature|sign|authorization|auth)\b\"?\s*[=:]\s*(?:\"|(?:bearer|basic)\s+)?"
+    r"(?i)\b((?:[a-z0-9]+[_-])?(?:token|api[_-]?key|apikey|app[_-]?key|access[_-]?key|password|passwd|"
+    r"secret|signature|sign|authorization|auth))\b\"?\s*[=:]\s*(?:\"|(?:bearer|basic)\s+)?"
     r"([^\s&,;\"']{4,})"
 )
 

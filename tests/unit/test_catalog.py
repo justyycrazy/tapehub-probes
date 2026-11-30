@@ -196,6 +196,7 @@ def test_catalog_summary_is_safe_and_complete() -> None:
     assert summary["providers"]["demo"] == {
         "enabled": True,
         "runtime_status": "unknown",
+        "contract_status": None,
         "capabilities": 3,
         "default_variant": {"stock": "demo"},
     }
@@ -333,10 +334,15 @@ def test_safe_base_url_drops_everything_but_scheme_host_and_path() -> None:
 
 def test_bundled_sample_snapshot_loads_and_is_marked_non_routable() -> None:
     catalog = load_snapshot(FIXTURE)
-    assert len(catalog.views) == 10
+    assert len(catalog.views) == len(catalog.ordered) > 0
     assert catalog.base_url.endswith(".invalid")
     assert catalog.health is not None and catalog.health.version == "sample-offline"
     assert all(view.enabled for view in catalog.ordered)
     quotes = [cap for cap in catalog.get("tqsdk").capabilities if cap.data_type == "quotes"]
     assert quotes[0].delivery == ["rest", "sse"]
     assert not [cap for cap in catalog.get("akshare").capabilities if cap.data_type == "quotes"]
+
+
+def test_normalize_base_url_rejects_invalid_port() -> None:
+    with pytest.raises(CatalogError, match="端口无效"):
+        normalize_base_url("http://localhost:not-a-port")
