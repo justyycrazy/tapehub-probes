@@ -1103,3 +1103,55 @@ def test_stream_transport_failure_reason_does_not_claim_contract_violation() -> 
     assert case.observation["error"]["error_code"] == "TRANSPORT"
     assert "传输失败" in case.reason
     assert "帧不符合公共契约" not in case.reason
+
+
+def test_availability_warnings_use_the_context_secret_masker() -> None:
+    secret = "known-probe-secret"
+    fake = FakeTapeHub()
+    client = fake.client
+    fake.client = lambda **kwargs: client(api_key=secret, **kwargs)
+    fake.bars_responder = lambda request: json_response(
+        request,
+        200,
+        bars_payload(
+            params=request.url.params,
+            bars=bars(at("2025-01-02T00:00:00+08:00"), 5),
+            warnings=[f"upstream echoed {secret}"],
+        ),
+    )
+    case = case_of(run_provider(fake, probe_document(), case_ids=[STOCK]), STOCK)
+    assert case.observation["warnings"] == ["upstream echoed ***"]
+    assert secret not in str(case.model_dump())
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_stream_reason_uses_the_context_secret_masker(terminal: bool) -> None:
+    secret = "known-stream-secret"
+    fake = FakeTapeHub()
+    client = fake.client
+    fake.client = lambda **kwargs: client(api_key=secret, **kwargs)
+    if terminal:
+        fake.stream_responder = sse(
+            sse_frame("status", status_frame_payload(QUOTE_PARAMS)),
+            sse_frame(
+                "status",
+                {
+                    **status_frame_payload(QUOTE_PARAMS, "stream_closed"),
+                    "reason": f"upstream echoed {secret}",
+                },
+            ),
+        )
+    else:
+        fake.stream_responder = sse(
+            sse_frame(
+                "status",
+                {
+                    **status_frame_payload(QUOTE_PARAMS, "upstream_disconnected"),
+                    "reason": f"upstream echoed {secret}",
+                },
+            )
+        )
+    case = stream_case(fake)
+    assert secret not in case.reason
+    assert "upstream echoed ***" in case.reason
+    assert case.observation["released"] is True

@@ -659,7 +659,24 @@ def test_call_spec_rules() -> None:
         ProbeFile.model_validate(
             document(raw=[raw_case(call=[{"module_func": "a.b.__globals__"}])])
         )
+    with pytest.raises(ValidationError, match="must start with module_func"):
         ProbeFile.model_validate(document(raw=[raw_case(call=[{"method": "quotes.get"}])]))
+    with pytest.raises(ValidationError, match="requires a raw case client"):
+        ProbeFile.model_validate(
+            document(
+                raw=[
+                    raw_case(
+                        call=[
+                            {"module_func": "fetch"},
+                            {"method": "quotes.get", "target": "client"},
+                        ]
+                    )
+                ]
+            )
+        )
+    ProbeFile.model_validate(
+        document(raw=[raw_case(call=[{"module_func": "fetch"}, {"method": "quotes.get"}])])
+    )
     ProbeFile.model_validate(
         document(raw=[raw_case(call=[{"module_func": "fetch", "target": "result"}])])
     )

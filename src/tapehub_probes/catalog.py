@@ -215,13 +215,11 @@ def normalize_base_url(value: str) -> str:
     stripped = value.strip()
     parts = urlsplit(stripped)
     if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise CatalogError(
-            f"TAPEHUB_PROBES_BASE_URL 无效：{value!r}（需为 http(s)://host[:port][/前缀]）"
-        )
+        raise CatalogError("TAPEHUB_PROBES_BASE_URL 无效（需为 http(s)://host[:port][/前缀]）")
     try:
         _ = parts.port
     except ValueError as exc:
-        raise CatalogError(f"TAPEHUB_PROBES_BASE_URL 端口无效：{value!r}") from exc
+        raise CatalogError("TAPEHUB_PROBES_BASE_URL 端口无效") from exc
     if parts.username is not None or parts.password is not None:
         raise CatalogError(
             "TAPEHUB_PROBES_BASE_URL 不得携带 userinfo；API Key 只经 X-Api-Key 头发送"

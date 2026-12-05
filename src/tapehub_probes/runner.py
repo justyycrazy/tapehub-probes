@@ -413,7 +413,9 @@ async def _run_availability(ctx: RunContext, case: ChainCase) -> CaseResult:
         ),
         "received_at": outcome.response.meta.received_at.isoformat(),
         "request_id": outcome.response.meta.request_id,
-        "warnings": [truncate(text, 200) for text in outcome.response.warnings[:5]],
+        "warnings": [
+            truncate(redact(text, ctx.masker), 200) for text in outcome.response.warnings[:5]
+        ],
         "null_rates": rates,
         "non_beijing_timestamps": non_beijing,
         "declared_history_start": (
@@ -534,7 +536,8 @@ async def _run_stream(ctx: RunContext, case: ChainCase) -> CaseResult:
                             break
                         status = getattr(event.payload, "status", None)
                         reason = getattr(event.payload, "reason", None)
-                        suffix = f"，reason={reason}" if reason else ""
+                        safe_reason = truncate(redact(reason, ctx.masker), 200) if reason else ""
+                        suffix = f"，reason={safe_reason}" if safe_reason else ""
                         raise _StreamFailure(
                             "status",
                             f"首个业务状态应为 subscribed，实际 {event.event}={status}{suffix}",
@@ -554,7 +557,8 @@ async def _run_stream(ctx: RunContext, case: ChainCase) -> CaseResult:
                             status = event.payload.status
                             if status == "stream_closed":
                                 reason = event.payload.reason or "unknown"
-                                raise _StreamFailure("quote", f"流提前终结，reason={reason}")
+                                safe_reason = truncate(redact(reason, ctx.masker), 200)
+                                raise _StreamFailure("quote", f"流提前终结，reason={safe_reason}")
                             if status in ("recycling", "upstream_disconnected"):
                                 ready = False
                                 continue

@@ -479,21 +479,33 @@ def quote_field_report(quote: Quote, declared_fields: Sequence[str]) -> dict[str
 # ---------------------------------------------------------------------------
 
 
+MAX_SSE_FRAME_BYTES = 1 << 20
+
+
 class SseDecoder:
     """逐行 SSE 解码器：按空行分帧，``feed`` 在帧结束时返回 ``(event, data)``。"""
 
-    def __init__(self) -> None:
+    def __init__(self, masker: SecretMasker | None = None) -> None:
         self._event: str | None = None
         self._data: list[str] = []
+        self._frame_bytes = 0
+        self._masker = masker
 
     def feed(self, line: str) -> tuple[str, str] | None:
+        self._frame_bytes += len(line.encode("utf-8")) + 1
+        if self._frame_bytes > MAX_SSE_FRAME_BYTES:
+            raise ContractViolation(
+                code="CONTRACT_VIOLATION", message="SSE 帧超过大小上限", masker=self._masker
+            )
         if line == "":
             if not self._data:
                 self._event = None
+                self._frame_bytes = 0
                 return None
             frame = (self._event or "message", "\n".join(self._data))
             self._event = None
             self._data = []
+            self._frame_bytes = 0
             return frame
         if line.startswith(":"):
             return None  # 注释行
@@ -505,6 +517,52 @@ class SseDecoder:
         elif field == "data":
             self._data.append(value)
         return None
+
+
+async def _bounded_sse_lines(response: httpx.Response, masker: SecretMasker) -> AsyncIterator[str]:
+    buffer = bytearray()
+
+    def decode(line: bytes) -> str:
+        if len(line) > MAX_SSE_FRAME_BYTES:
+            raise ContractViolation(
+                code="CONTRACT_VIOLATION", message="SSE 单行超过大小上限", masker=masker
+            )
+        try:
+            return line.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ContractViolation(
+                code="CONTRACT_VIOLATION", message="SSE 行不是有效 UTF-8", masker=masker
+            ) from exc
+
+    async for chunk in response.aiter_bytes():
+        buffer.extend(chunk)
+        while True:
+            line_end = -1
+            separator_size = 0
+            for index, value in enumerate(buffer):
+                if value == 10:
+                    line_end, separator_size = index, 1
+                    break
+                if value == 13:
+                    if index + 1 == len(buffer):
+                        break
+                    line_end = index
+                    separator_size = 2 if buffer[index + 1] == 10 else 1
+                    break
+            if line_end < 0:
+                break
+            line = bytes(buffer[:line_end])
+            del buffer[: line_end + separator_size]
+            yield decode(line)
+        if len(buffer) > MAX_SSE_FRAME_BYTES + 1 or (
+            len(buffer) > MAX_SSE_FRAME_BYTES and buffer[-1] != 13
+        ):
+            raise ContractViolation(
+                code="CONTRACT_VIOLATION", message="SSE 单行超过大小上限", masker=masker
+            )
+    if buffer:
+        line = bytes(buffer[:-1] if buffer[-1] == 13 else buffer)
+        yield decode(line)
 
 
 @dataclass(frozen=True, slots=True)
@@ -621,9 +679,9 @@ class QuoteStream:
     async def events(self) -> AsyncIterator[StreamEvent]:
         """逐帧产出已解码并按公共契约校验的事件；服务端主动结束流时置 ``eof``。"""
         assert self._response is not None
-        decoder = SseDecoder()
+        decoder = SseDecoder(self._client.masker)
         try:
-            async for line in self._response.aiter_lines():
+            async for line in _bounded_sse_lines(self._response, self._client.masker):
                 frame = decoder.feed(line)
                 if frame is not None:
                     yield decode_frame(frame[0], frame[1], self._client.masker)

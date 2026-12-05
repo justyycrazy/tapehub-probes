@@ -346,3 +346,10 @@ def test_bundled_sample_snapshot_loads_and_is_marked_non_routable() -> None:
 def test_normalize_base_url_rejects_invalid_port() -> None:
     with pytest.raises(CatalogError, match="端口无效"):
         normalize_base_url("http://localhost:not-a-port")
+
+
+def test_normalize_base_url_errors_do_not_echo_secrets() -> None:
+    for value in ("token=must-not-leak", "http://user:must-not-leak@localhost:bad"):
+        with pytest.raises(CatalogError) as excinfo:
+            normalize_base_url(value)
+        assert "must-not-leak" not in str(excinfo.value)

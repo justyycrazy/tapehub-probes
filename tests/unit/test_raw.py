@@ -392,7 +392,7 @@ def _requires() -> Any:
                         "env": [TOKEN_NAME, "TAPEHUB_PROBES_UNSET"],
                     },
                     "module": "fake_sdk",
-                    "call": [{"method": "query"}],
+                    "call": [{"module_func": "query"}],
                     "expect": {"status": "ok", "min_rows": 1},
                 }
             )

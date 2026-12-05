@@ -919,6 +919,11 @@ class RawCaseSpec(_Strict):
                 raise ValueError("close requires client")
             if self.close.module_func is not None or self.close.target is not None:
                 raise ValueError("close must be a client method (method), without target")
+        if self.client is None:
+            if self.call[0].method is not None:
+                raise ValueError("raw case without client must start with module_func")
+            if any(call.target == "client" for call in self.call):
+                raise ValueError("call.target=client requires a raw case client")
         return self
 
 

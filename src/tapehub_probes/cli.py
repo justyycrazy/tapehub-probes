@@ -704,7 +704,8 @@ def main(argv: list[str] | None = None) -> int:
                 signal.signal(signal.SIGTERM, previous_term)
         return cmd_run(args, settings)
     except ConfigError as exc:
-        print(f"错误：{exc}", file=sys.stderr)
+        detail = truncate(redact(str(exc), active_masker()), 300)
+        print(f"错误：{detail}", file=sys.stderr)
         return EXIT_CONFIG
     except KeyboardInterrupt:
         # 运行中的中断已在 cmd_run 内落盘为证据；落到这里的是取目录、展开计划等阶段

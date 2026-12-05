@@ -34,6 +34,7 @@ from support import (
 )
 from tapehub_probes.catalog import CatalogResponse, HealthResponse
 from tapehub_probes.executor import (
+    MAX_SSE_FRAME_BYTES,
     ApiError,
     BarsRequest,
     BarsResponse,
@@ -44,6 +45,7 @@ from tapehub_probes.executor import (
     QuoteRequest,
     QuoteStream,
     SseDecoder,
+    StreamEvent,
     TapeHubClient,
     TransportFailure,
     bars_violations,
@@ -845,3 +847,74 @@ def test_stream_midway_httpx_error_becomes_transport_failure() -> None:
 
     run(scenario())
     run(client.aclose())
+
+
+def oversized_stream_error(content: bytes) -> CallError:
+    async def scenario() -> CallError:
+        client = TapeHubClient(
+            BASE_URL,
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, headers=SSE_HEADERS, content=content, request=request
+                )
+            ),
+        )
+        stream = client.quote_stream(QUOTE, connect_timeout=1.0)
+        try:
+            await stream.__aenter__()
+            async for _event in stream.events():
+                pass
+        except CallError as exc:
+            return exc
+        finally:
+            await stream.__aexit__(None, None, None)
+            await client.aclose()
+        raise AssertionError("期望 SSE 大小校验抛出 CallError")
+
+    error = run(scenario())
+    return error
+
+
+def test_sse_decoder_rejects_oversized_multiline_frame() -> None:
+    decoder = SseDecoder()
+    chunk = "x" * (MAX_SSE_FRAME_BYTES // 2 + 100)
+    with pytest.raises(ContractViolation, match="大小上限"):
+        decoder.feed("data: " + chunk)
+        decoder.feed("data: " + chunk)
+
+
+def test_quote_stream_rejects_oversized_single_line_before_decoding() -> None:
+    error = oversized_stream_error(b"data: " + b"x" * (MAX_SSE_FRAME_BYTES + 1) + b"\n\n")
+    assert isinstance(error, ContractViolation)
+    assert "单行超过大小上限" in error.message
+    assert "x" * 32 not in error.message
+
+
+def test_quote_stream_rejects_oversized_accumulated_frame() -> None:
+    chunk = b"x" * (MAX_SSE_FRAME_BYTES // 2 + 100)
+    error = oversized_stream_error(b"event: status\ndata: " + chunk + b"\ndata: " + chunk + b"\n\n")
+    assert isinstance(error, ContractViolation)
+    assert "帧超过大小上限" in error.message
+
+
+def test_quote_stream_accepts_cr_line_endings() -> None:
+    payload = json.dumps(status_frame_payload(QUOTE.params())).encode()
+    content = b"event: status\rdata: " + payload + b"\r\r"
+
+    async def scenario() -> list[StreamEvent]:
+        client = TapeHubClient(
+            BASE_URL,
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, headers=SSE_HEADERS, content=content, request=request
+                )
+            ),
+        )
+        try:
+            async with client.quote_stream(QUOTE, connect_timeout=1.0) as stream:
+                return [event async for event in stream.events()]
+        finally:
+            await client.aclose()
+
+    events = run(scenario())
+    assert len(events) == 1 and events[0].payload.status == "subscribed"
