@@ -54,8 +54,8 @@ chain:
   include_declared: true
   skip: []
   adjust_diff:
-    # stock（基准 + NASDAQ 逐所）/ etf 的复权入库回归：qfq（拆股 + 分红）；
-    # PT1H 顺带回归日内周期
+    # stock（基准 + NASDAQ 逐所）/ etf 的复权生效性：qfq（拆股 + 分红）；
+    # PT1H 同时覆盖日内周期
     targets: [stock, stock@US-NASDAQ, etf]
     window: {start: 2024-06-01, end: 2024-08-31}   # 分红除权高发窗口
     intervals: [P1D, PT1H]

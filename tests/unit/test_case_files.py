@@ -188,7 +188,7 @@ def test_every_managed_client_declares_how_to_close(files: dict[str, ProbeFile])
 
 
 def test_error_fingerprints_are_observe_only(files: dict[str, ProbeFile]) -> None:
-    """迁移自旧分支的错误指纹与负闸门一律只观察，不把上游错误形态当成断言。"""
+    """错误指纹与负闸门类 raw 用例一律只观察，不把上游错误形态当成断言。"""
     for name, probe in files.items():
         for case in probe.raw:
             if case.expect.status == "error":
@@ -196,7 +196,7 @@ def test_error_fingerprints_are_observe_only(files: dict[str, ProbeFile]) -> Non
 
 
 def test_limit_truncation_cases_are_observe_only(plans: dict[str, ProviderPlan]) -> None:
-    """迁移后的 limit_truncation 只描述公共链路，不对上游上限设断言。"""
+    """limit_truncation 只描述公共链路，不对上游上限设断言。"""
     found = 0
     for name, plan in plans.items():
         page_limit = plan.probe.chain.page_limit

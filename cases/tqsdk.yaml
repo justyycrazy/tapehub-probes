@@ -154,25 +154,25 @@ targets:
     window: {start: 2026-07-01, end: 2026-11-30}
     min_bars: 60
   etf-option:
-    # 50ETF 购 12 月（数字合约码）：与 ths/tushare 同码互证
+    # 50ETF 购 12 月（数字合约码）：与 ths/tushare 同码对照
     instrument: CN-SSE-10011427
     expires: 2026-12-23
     window: {start: 2026-11-01, end: 2026-11-30}
     min_bars: 3
   etf-option@CN-SZSE:
-    # 沪深300ETF 购 12 月（数字合约码）：与 ths/tushare 同码互证
+    # 沪深300ETF 购 12 月（数字合约码）：与 ths/tushare 同码对照
     instrument: CN-SZSE-90008043
     expires: 2026-12-23
     window: {start: 2026-11-01, end: 2026-11-30}
     min_bars: 3
   index-option:
-    # 沪深300 期权：与 ths/tushare 同码互证；月度合约到期轮换
+    # 沪深300 期权：与 ths/tushare 同码对照；月度合约到期轮换
     instrument: CN-CFFEX-IO2612C4000
     expires: 2026-12-31
     window: {start: 2026-11-01, end: 2026-11-30}
     min_bars: 3
   commodity-option@CN-SHFE:
-    # 铜期权（ATM 档）：与 ths/tushare 同码互证
+    # 铜期权（ATM 档）：与 ths/tushare 同码对照
     instrument: CN-SHFE-CU2701C102000
     expires: 2026-12-31
     window: {start: 2026-11-01, end: 2026-11-30}
@@ -184,13 +184,13 @@ targets:
     window: {start: 2026-11-01, end: 2026-11-30}
     min_bars: 3
   commodity-option@CN-DCE:
-    # 豆粕期权（ATM 档）：与 ths/tushare 同码互证
+    # 豆粕期权（ATM 档）：与 ths/tushare 同码对照
     instrument: CN-DCE-M2701C3150
     expires: 2026-12-31
     window: {start: 2026-11-01, end: 2026-11-30}
     min_bars: 3
   commodity-option@CN-CZCE:
-    # 甲醇期权：与 ths/tushare 同码互证
+    # 甲醇期权：与 ths/tushare 同码对照
     instrument: CN-CZCE-MA2701C3200
     expires: 2026-12-31
     window: {start: 2026-11-01, end: 2026-11-30}
@@ -215,7 +215,7 @@ chain:
     window: {start: 2025-01-01, end: 2026-11-30}
     pairs: [[none, qfq], [none, hfq]]
     fields: [close]
-  # 合约与期权类目标不承载资产类历史深度。分钟族一并探测，实测各类资产的滚动
+  # 合约与期权类目标不承载资产类历史深度。分钟族一并探测，用于测量各类资产的滚动
   # 保留深度；目录声明为 retention_days，按「今天 − 保留天数」做声明抽验。
   # era 5 年 + 网格月粒度二分：最坏 6 纪元 + ~6 网格调 = 12 ≤ 16
   history_depth:

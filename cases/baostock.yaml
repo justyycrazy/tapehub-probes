@@ -8,7 +8,7 @@ version: 1
 pacing:
   # 上游无公开限频数值，但有 IP 黑名单机制：2s 间隔保守节流
   call_interval_s: 2.0
-  # 分钟族重查询时延波动大（旧分支实测同一 case 轮间 8s→62s），60s 余量不足
+  # 分钟族重查询时延波动大（同一 case 轮间可从数秒到数十秒），60s 余量不足
   timeout_s: 120
   # 最坏构成：availability 90 + adjust_diff 12 + history_depth 6 case × 最坏 24
   # + raw 3 case × 4 调 = 258；预算 260 留余量（声明抽验命中时深度 case 只需 1 调）
@@ -71,7 +71,7 @@ chain:
     pairs: [[none, qfq], [none, hfq]]
     fields: [close]
   # 按目录声明做抽验（个股/指数的日/周/月线）。分钟族与 ETF 不进历史深度：
-  # 其起点由旧分支的 raw 边界定案精确回填，漂移风险低。
+  # 其起点已通过 raw 边界探测确定，漂移风险低。
   history_depth:
     targets: [stock, index]
     earliest: 1980-01-01

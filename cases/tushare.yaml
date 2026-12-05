@@ -62,7 +62,7 @@ targets:
   etf-option:
     instrument: CN-SSE-10011427
     expires: 2026-12-23
-    # 50ETF 购 12 月：与 ths/tqsdk 同码互证。合约会到期：下次轮换按同款口径
+    # 50ETF 购 12 月：与 ths/tqsdk 同码对照。合约会到期：下次轮换按同款口径
     # 重选近月/次月 ATM（先做目录外直测，再改本文件）
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
@@ -70,35 +70,35 @@ targets:
   etf-option@CN-SZSE:
     instrument: CN-SZSE-90008043
     expires: 2026-12-23
-    # 沪深300ETF 购 12 月：与 ths/tqsdk 同码互证
+    # 沪深300ETF 购 12 月：与 ths/tqsdk 同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]
   index-option@CN-CFFEX:
     instrument: CN-CFFEX-IO2612C4000
     expires: 2026-12-31
-    # 沪深300 购 12 月：与 ths/tqsdk 同码互证
+    # 沪深300 购 12 月：与 ths/tqsdk 同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]
   commodity-option@CN-DCE:
     instrument: CN-DCE-M2701C3150
     expires: 2026-12-31
-    # 豆粕期权（ATM 档）：与 ths/tqsdk 同码互证
+    # 豆粕期权（ATM 档）：与 ths/tqsdk 同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]
   commodity-option@CN-SHFE:
     instrument: CN-SHFE-CU2701C102000
     expires: 2026-12-31
-    # 铜期权（ATM 档）：与 ths/tqsdk 同码互证
+    # 铜期权（ATM 档）：与 ths/tqsdk 同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]
   commodity-option@CN-CZCE:
     instrument: CN-CZCE-MA2701C3200
     expires: 2026-12-31
-    # 甲醇期权：与 ths/tqsdk 同码互证
+    # 甲醇期权：与 ths/tqsdk 同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]

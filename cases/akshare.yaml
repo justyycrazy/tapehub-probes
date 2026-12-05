@@ -6,7 +6,7 @@
 # 探针本机同样不需要任何凭据。当前目录只声明 bars，不展开 quote / stream case。
 #
 # ⚠ 东方财富 push2 对高频断连限流：首次约 5 分钟恢复，反复触发需 40 分钟以上
-# （实测 2s 节流即被限流）。封禁期内每轮失败调用都会延长封禁（越试越封）。
+# 封禁期内每轮失败调用都会延长封禁（越试越封）。
 # 重试规程：数小时零调用长冷却 → 单次预检 → 通过后立即启动探针；若仍秒封，
 # 拉大 call_interval_s 或更换网络出口。新浪/腾讯源不受东财限流影响。
 probe: akshare
@@ -37,8 +37,8 @@ targets:
     required_fields: [open, high, low, close, volume]
   stock@CN-BSE:
     instrument: CN-BSE-920000
-    # 北交所个股（920 段）：东财/新浪已收编，腾讯变体的支持性由负闸门
-    # （raw: bse-tencent-fingerprint）持续监测
+    # 北交所个股（920 段）：东财/新浪支持，腾讯变体的支持性由 raw 用例
+    # bse-tencent-fingerprint 持续监测
     window: {start: 2025-01-01, end: 2025-12-31}
     min_bars: 10
     required_fields: [open, high, low, close, volume]
@@ -149,7 +149,7 @@ targets:
 
 chain:
   include_declared: true
-  # 变体与交易所的窄能力由在线目录 exchanges 直接过滤，不再手工维护 skip。
+  # 变体与交易所的窄能力由在线目录 exchanges 直接过滤，无需手工维护 skip。
   skip: []
   adjust_diff:
     # 周/月线与日线同端点同复权参数，收敛到 P1D 控制预算
@@ -161,7 +161,7 @@ chain:
   # 合约类有时限标的不入列——深度是资产类级结论，由存续性目标承载。
   # earliest 1930-01-01：HK/US 库底可能深于 1991，避免下限触底误报。
   # 周/月线与日线同端点同数据区间，收敛到 P1D 控制预算。
-  # 历史深度不随逐所扩容——深度是资产类级结论，基准目标承载
+  # 历史深度只探测基准目标：深度是资产类级结论
   history_depth:
     targets: [stock, stock@CN-BSE, index, etf, continuous, stock@HK, stock@US]
     intervals: [P1D]
@@ -181,12 +181,12 @@ chain:
 
 raw:
   # ── 北交所个股在腾讯 A 股接口的支持性负闸门（仅观察不判定）──
-  # 调用成功返回数据（期望命中）→ 触发收编评估；错误/异常 → 指纹留档维持现状。
+  # 调用成功返回数据（期望命中）即说明腾讯接口支持该标的；错误/异常则留档指纹。
   # extras 是探针本机的执行前提，与 chain 是否可运行无关。
   - id: bse-tencent-fingerprint
     purpose: >-
       北交所个股（920000）在腾讯 A 股接口的支持性负闸门（观察不判定）：
-      bj 前缀符号直测，行数即收录证据；调用成功返回数据 → 触发收编评估
+      bj 前缀符号直测，行数即支持证据；调用成功返回数据说明该接口支持此标的
     requires:
       extras: [akshare]
     assert: false

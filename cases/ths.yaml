@@ -111,8 +111,8 @@ targets:
   contract@CN-CFFEX:
     instrument: CN-CFFEX-IF2706
     expires: 2027-06-30
-    # 沪深300 股指期货（季月）。窗口起点避开 2026-10-01（旧分支实测该单一日期
-    # 曾触发上游 5003，邻近日期正常；本项为历史观察，仍由真跑复核）
+    # 沪深300 股指期货（季月）。窗口起点避开 2026-10-01：该单日上游返回 5003，
+    # 邻近日期正常，仍由真跑复核
     window: {start: 2026-09-01, end: 2026-11-30}
     min_bars: 20
     required_fields: [open, high, low, close, volume, amount]
@@ -127,14 +127,14 @@ targets:
   etf-option@CN-SSE:
     instrument: CN-SSE-10011427
     expires: 2026-12-23
-    # 50ETF 购 12 月（数字合约码）：与 tqsdk/tushare 同码互证
+    # 50ETF 购 12 月（数字合约码）：与 tqsdk/tushare 同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]
   etf-option@CN-SZSE:
     instrument: CN-SZSE-90008043
     expires: 2026-12-23
-    # 沪深300ETF 购 12 月（数字合约码）：与 tqsdk/tushare 同码互证
+    # 沪深300ETF 购 12 月（数字合约码）：与 tqsdk/tushare 同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]
@@ -155,14 +155,14 @@ targets:
   commodity-option@CN-DCE:
     instrument: CN-DCE-M2701C3150
     expires: 2026-12-31
-    # 豆粕期权（连字符式，4 位月）：三家同码互证
+    # 豆粕期权（连字符式，4 位月）：三家同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]
   commodity-option@CN-CZCE:
     instrument: CN-CZCE-MA2701C3200
     expires: 2026-12-31
-    # 甲醇期权（统一式 → 上游三位月码）：三家同码互证
+    # 甲醇期权（统一式 → 上游三位月码）：三家同码对照
     window: {start: 2026-11-09, end: 2026-11-13}
     min_bars: 3
     required_fields: [open, high, low, close, volume, amount]

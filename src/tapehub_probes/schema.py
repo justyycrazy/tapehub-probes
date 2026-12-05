@@ -10,8 +10,6 @@
 - 本模块只做静态校验：不检查环境、不导入可选 SDK、不发起任何网络访问。
 
 探针文件格式版本见 ``PROBE_SCHEMA_VERSION``；不兼容变更必须升版本。
-本项目的 ``version: 1`` 是独立项目自己的格式版本，与已废弃分支的旧探针
-文件不兼容，迁移时必须按新 schema 重新校验。
 """
 
 from __future__ import annotations
